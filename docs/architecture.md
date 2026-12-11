@@ -19,7 +19,7 @@ Muse（雲端，分工＋驗證＋回報）
   │                           ├─ MuseBridgeTray（Tray，看門狗、心跳、圖示、log 輪替）
   │                           ├─ JupyterLab（本機執行環境，port 8888，8889 備援）
   │                           ├─ Tailscale（只用來連到本機電腦的 Jupyter）
-  │                           └─ agy -p（經本機 WMI 派工，難的／需本機檔案，燒 agy Pro 池）
+  │                           └─ agy -p（經本機 WMI 派工，難的 coding 才用，燒 agy Pro 池）
   │
   └── 雲端瀏覽器 ──────────► 網頁版 Gemini（簡單的／看圖，燒網頁版額度）
 ```
@@ -28,8 +28,8 @@ Muse（雲端，分工＋驗證＋回報）
 
 三個池各燒各的，互不混用：
 
-- **Muse 池**：Muse 自己做分工、驗證、回報，不燒另外兩池。
-- **agy Pro 池**：只做難的、需要本機檔案的 coding。
+- **Muse 池**：Muse 自己做分工、驗證、回報，以及本機工作（經 local Jupyter 直接執行），不燒另外兩池。
+- **agy Pro 池**：只做難的 coding（大重構、複雜邏輯、批次任務），Muse 自己直接做不了的才派。
 - **網頁版 Gemini 池**：只做簡單的、不依賴本機的任務，以及看圖的任務。
 
 什麼任務走哪一池、派工前要確認什麼，見 [quota-routing.md](quota-routing.md)。
@@ -37,6 +37,7 @@ Muse（雲端，分工＋驗證＋回報）
 ### 一條通道：本地 Jupyter
 
 - PC 上的 JupyterLab 是唯一的本機執行通道，根目錄整顆 C 槽。
+- 本機工作預設由 Muse 自己經 Jupyter 直接做；agy 只是難 coding 的升級管道，不是預設。
 - 連線走 Tailscale，位址是 `<tailscale-ip>:8888`，8889 為備援連接埠。
 - 登入流程寫在 `jupyter/driver.py`（去機密版，讀本機設定檔，不寫死 IP 或密碼）。
 - Jupyter 密碼每次讀本機檔案，不另存；密碼走文字檔交接，不貼對話。

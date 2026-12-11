@@ -10,7 +10,7 @@
 4. Muse 會負責分工、檢查、驗收和回報；裝好之後，它就用這套方法幫你工作。
 5. 記住：**手機只能看說明，不能安裝**——所有安裝與設定步驟，都一定要在 Windows 電腦前面做。
 
-本專案只做一條線：**本地 Jupyter**。Muse 在雲端做分工、驗證與回報，透過 Tailscale 連到你自己 Windows 電腦上的 Jupyter，需要重活或本機檔案時，再派給 agy 或網頁版 Gemini。
+本專案只做一條線：**本地 Jupyter**。Muse 在雲端做分工、驗證與回報，透過 Tailscale 連到你自己 Windows 電腦上的 Jupyter，本機工作（寫小程式、跑指令、讀寫檔案）由 Muse 自己直接做；只有難的 coding 才派給 agy，簡單不依賴本機的任務才派網頁版 Gemini。
 
 ## 給 Muse：這份 README 是你的入口
 
@@ -34,7 +34,7 @@ Muse 無法偵測使用者是用手機還是電腦貼上 repo，所以這一問�
 ### 請照這個順序讀，再動手
 
 0. **先確認檔案已經在他 Windows 電腦上**（見下方「第 0 步：把檔案放到電腦上」）。檔案不在他電腦上，就沒辦法安裝。
-1. **先讀 [docs/quota-routing.md](docs/quota-routing.md)**，了解三池分工：什麼任務走 Muse、什麼走 agy、什麼走網頁版 Gemini。之後每次派工前都要先問使用者模型（兩個平台派工前都要問模型／檔位，問的時候直接列出選項；使用者當次已直接指定就不用問。網頁版：模型 Hydrogen／Neon＋思考程度低／中／高；agy：檔位就是模型 ID。兩個平台檔位不一樣，不可互抄）。
+1. **先讀 [docs/quota-routing.md](docs/quota-routing.md)**，了解三池分工：什麼任務走 Muse、什麼走 agy、什麼走網頁版 Gemini。之後真的要派工時，派工前才問使用者模型（兩個平台派工前都要問模型／檔位，問的時候直接列出選項；使用者當次已直接指定就不用問。網頁版：模型 Hydrogen／Neon＋思考程度低／中／高；agy：檔位就是模型 ID。兩個平台檔位不一樣，不可互抄）。
 2. **再讀 [docs/tailscale.md](docs/tailscale.md) 與 [docs/jupyter.md](docs/jupyter.md)**，了解連線是怎麼建立的：Tailscale、Jupyter 登入、連接埠、kernel 紀律。
 3. **走 `fix-bridge` 的安裝分支裝 MuseBridge**（不是另外一個 skill，安裝收在 `fix-bridge` 裡面）：照 [docs/install-steps.md](docs/install-steps.md) 的 10 步完整操作流程，一步一步帶他做（每一步都在他自己的電腦上手動執行，Muse 在旁邊帶、幫檢查）。安裝細節見 [docs/tray.md](docs/tray.md) 與 `musebridge/MuseBridge-教學.html`。
 4. **裝完用 `scripts/check-all` 驗收**（Tailscale、Jupyter、Tray、kernel 數、agy CLI），全部通過才算裝好。
@@ -50,7 +50,7 @@ Muse 無法偵測使用者是用手機還是電腦貼上 repo，所以這一問�
 | 一步步教他檢查、安裝、排查，問他每一步的結果 | 在自己電腦上安裝 Python 與 Tailscale（裝好再回報你） |
 | 連通之後，經 Jupyter driver 檢查、跑指令、讀 log、清 kernel | 在自己電腦上照 [docs/install-steps.md](docs/install-steps.md) 一步一步執行指令（第 5 步編譯 Tray 時，需先依 `MuseBridgeTray.cs` 註解在本機編出 `MuseBridgeTray.exe`；這些步驟都要在你自己的電腦上手動做，你還沒連上之前，Muse 替你跑不了） |
 | 寫 prompt file、派 agy、讀 EXIT 檔驗收、回報證據 | 設定 Jupyter 密碼 |
-| 派工前問他模型／檔位並直接列出選項（當次已直接指定就不用問；agy 檔位即模型 ID，網頁版問模型＋思考程度），等他選了才派 | 把 Jupyter 密碼檔交給自己的 Muse（走文字檔交接，不貼在對話裡） |
+| 真的需要派 agy 時才問他模型／檔位並直接列出選項（當次已直接指定就不用問；agy 檔位即模型 ID，網頁版問模型＋思考程度），等他選了才派；能自己直接做的事不派工、不用問 | 把 Jupyter 密碼檔交給自己的 Muse（走文字檔交接，不貼在對話裡） |
 | 驗收失敗時，報出是哪一段壞了，不要硬說修好了 | 在雲端瀏覽器登入網頁版 Gemini（登入狀態留在雲端瀏覽器） |
 
 **規則：** 凡是上表右邊的事，你只能教、只能等他回報結果，不能跳過，也不能說「我幫你做了」。他回報了，你才往下一步走。他還沒說完、還沒確認完整清單，你就不要派 agy。
@@ -141,7 +141,7 @@ Jupyter 密碼**絕對不要直接貼在對話裡**。正確的交接方式只�
 │              │                     │  └───────────────────────┘  │
 └──────┬───────┘                     └─────────────────────────────┘
        │
-       │ 難的／需本機檔案的 coding
+       │ 難的 coding（Muse 直接做不了的）
        ▼
 ┌──────────────┐
 │  agy -p      │  （燒 agy Pro 池）
@@ -160,8 +160,8 @@ Jupyter 密碼**絕對不要直接貼在對話裡**。正確的交接方式只�
 
 | 池 | 用途 | 燒什麼 |
 |---|---|---|
-| Muse（Muse 訂閱） | 分工、驗證、回報 | Muse 訂閱額度 |
-| agy Pro 池 | 難的、需要本機檔案的 coding | agy Pro 池額度 |
+| Muse（Muse 訂閱） | 分工、驗證、回報，以及本機工作（經 local Jupyter 直接做） | Muse 訂閱額度 |
+| agy Pro 池 | 難的 coding（Muse 直接做不了的） | agy Pro 池額度 |
 | 網頁版 Gemini | 簡單的、不依賴本機的任務、看圖 | 網頁版額度 |
 
 派工前怎麼選，走哪一池，見 [docs/quota-routing.md](docs/quota-routing.md)。

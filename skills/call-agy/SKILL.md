@@ -2,7 +2,7 @@
 
 ## 什麼時候用這個 skill
 
-使用者要把較複雜或需操作本機檔案的 coding 工作派給 agy（Antigravity CLI）時用，例如「派 agy 寫這個」、「叫 agy 改掉這個問題」。這個 skill 只負責派工與驗收，不寫程式本身。
+Muse 自己經 local Jupyter 直接做不了的難 coding，才派給 agy（Antigravity CLI），例如「派 agy 寫這個」、「叫 agy 改掉這個問題」。這個 skill 只負責派工與驗收，不寫程式本身。**本機小任務（寫小程式、跑指令、讀寫檔案）走 `run-muse-local` 直接做，不要用這個 skill。**
 
 ## 輸入
 
