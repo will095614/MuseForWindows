@@ -1,0 +1,5 @@
+name: "call-agy"
+title: "Call Agy"
+description: "派工給 agy（Antigravity CLI）執行程式任務：先詢問模型／檔位（未直接指定時直接列出選項讓使用者選）並確認完整任務清單，再寫 prompt file 經隱藏視窗 WMI 執行，最後以 EXIT 檔與 PID／commit／bytes 證據驗收。"
+category: "Work and knowledge"
+include_in_prompt: true

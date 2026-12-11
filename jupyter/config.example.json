@@ -1,0 +1,1 @@
+{"_comment":"EXAMPLE ONLY - copy to config.json next to driver.py and fill in your own values. config.json must never be committed. All values below are placeholders.","host":"<tailscale-ip>","password_file":"<password-file-path>","ports":[8888,8889]}

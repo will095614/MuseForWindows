@@ -1,0 +1,5 @@
+name: "fix-bridge"
+title: "Fix Bridge"
+description: "以「檢查→修復→再驗收」單一流程排查並修復 Windows 連線（Tailscale、Jupyter、Tray、kernel 數量），亦涵蓋在另一台電腦上安裝 MuseBridge（同一套安裝步驟與文字檔交接密碼）。"
+category: "Work and knowledge"
+include_in_prompt: true

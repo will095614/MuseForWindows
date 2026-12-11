@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Login driver for a local JupyterLab reached over Tailscale.
+
+De-secreted edition: no host, password, or personal path is hardcoded.
+Everything machine-specific lives in ``config.json`` next to this file
+(copy ``config.example.json`` to ``config.json`` and fill in your own
+values; ``config.json`` must never be committed).
+
+Behaviour kept from the original driver:
+- Standard Jupyter ``/login`` flow (XSRF token + session cookie).
+- The password is read from a local file on every login and is never
+  printed, logged, or stored anywhere else.
+- Preferred port first, fallback port second (see config ``ports``).
+  Each port is probed a few times before giving up, and if no port
+  answers, login fails with an explicit error instead of silently
+  falling back to the first port.
+- When this machine reaches the PC through a proxy, the proxy is used
+  exactly as configured -- except for the known runtime proxy host,
+  whose port is rewritten to the local proxy port (see ``_proxy_url``).
+- Login failures say whether the server could not be reached at all
+  or rejected the password, and name the password file as a suspect
+  when authentication fails.
+
+Requires only the standard library.
+"""
+import http.cookiejar
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+_CONFIG_ENV_VAR = "MUSE_JUPYTER_CONFIG"
+_DEFAULT_CONFIG_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "config.json"
+)
+
+_config_cache = None
+_base_cache = None
+
+
+def load_config(path=None):
+    """Load the local config file. Raises a plain error if it is missing
+    or still holds placeholder values."""
+    path = path or os.environ.get(_CONFIG_ENV_VAR) or _DEFAULT_CONFIG_PATH
+    if not os.path.exists(path):
+        raise FileNotFoundError(
+            "Jupyter config not found: %s\n"
+            "Copy jupyter/config.example.json to jupyter/config.json "
+            "and fill in your own host and password-file path." % path
+        )
+    with open(path, "r", encoding="utf-8-sig") as f:
+        cfg = json.load(f)
+    host = str(cfg.get("host", "")).strip()
+    if not host or host.startswith("<"):
+        raise ValueError(
+            "config %s: 'host' is still a placeholder; "
+            "set it to your own Tailscale host." % path
+        )
+    ports = cfg.get("ports") or [8888, 8889]
+    if not isinstance(ports, list) or not ports:
+        raise ValueError("config %s: 'ports' must be a non-empty list." % path)
+    pw_file = os.path.expandvars(
+        os.path.expanduser(str(cfg.get("password_file", "")).strip())
+    )
+    if not pw_file or pw_file.startswith("<"):
+        raise ValueError(
+            "config %s: 'password_file' is still a placeholder; "
+            "set it to the file holding your Jupyter password." % path
+        )
+    if not os.path.isabs(pw_file):
+        # Relative paths are resolved against the config file's own
+        # directory, not the current working directory.
+        pw_file = os.path.normpath(
+            os.path.join(os.path.dirname(os.path.abspath(path)), pw_file)
+        )
+    if not os.path.exists(pw_file):
+        raise FileNotFoundError(
+            "config %s: password_file not found: %s; "
+            "set it to the file holding your Jupyter password." % (path, pw_file)
+        )
+    cfg["_resolved_host"] = host
+    cfg["_resolved_ports"] = [int(p) for p in ports]
+    cfg["_resolved_password_file"] = pw_file
+    return cfg
+
+
+def get_config():
+    global _config_cache
+    if _config_cache is None:
+        _config_cache = load_config()
+    return _config_cache
+
+
+# Hostname of the execution environment's egress proxy. Only when the
+# configured proxy points at this host is its port rewritten to the
+# local proxy port below; any other proxy is used exactly as given.
+_RUNTIME_PROXY_HOST = "hatch-egress-proxy"
+_RUNTIME_PROXY_PORT = 3130
+
+
+def _proxy_url():
+    """Proxy for reaching the tailnet from this machine, if one is set.
+
+    The configured proxy is returned unchanged -- except when it points
+    at the known runtime proxy host, in which case only its port is
+    rewritten to the local proxy port. Rewriting the port of an
+    arbitrary proxy would silently break it, so that is never done.
+    Returns None when no proxy is configured, in which case
+    connections go direct.
+    """
+    hp = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "").strip()
+    if not hp:
+        return None
+    parsed = urllib.parse.urlparse(hp if "://" in hp else "//" + hp)
+    if parsed.hostname != _RUNTIME_PROXY_HOST:
+        return hp
+    if "@" in parsed.netloc:
+        userinfo, hostport = parsed.netloc.rsplit("@", 1)
+        userinfo += "@"
+    else:
+        userinfo, hostport = "", parsed.netloc
+    host = hostport.rsplit(":", 1)[0] if ":" in hostport else hostport
+    netloc = userinfo + host + ":" + str(_RUNTIME_PROXY_PORT)
+    return urllib.parse.urlunparse(
+        (parsed.scheme or "http", netloc, "", "", "", "")
+    )
+
+
+def proxy_parts():
+    """(proxy_host, proxy_port) for websocket clients, or (None, None)."""
+    proxy = _proxy_url()
+    if not proxy:
+        return None, None
+    u = urllib.parse.urlparse(proxy if "://" in proxy else "//" + proxy)
+    return u.hostname, u.port or _RUNTIME_PROXY_PORT
+
+
+def _opener(cj):
+    handlers = [urllib.request.HTTPCookieProcessor(cj)]
+    proxy = _proxy_url()
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    return urllib.request.build_opener(*handlers)
+
+
+def _read_password(config):
+    with open(config["_resolved_password_file"], "r", encoding="utf-8-sig") as f:
+        return f.read().strip()
+
+
+def _xsrf(cj):
+    for c in cj:
+        if c.name == "_xsrf":
+            return c.value
+    return None
+
+
+def _probe_port(config, port, timeout=5):
+    """True if the Jupyter login page answers on this port.
+
+    Any HTTP answer counts as "listening", including 401/403: those
+    mean a server answered but wants authentication, which is exactly
+    what a live Jupyter behind a proxy returns. Only a failure to get
+    any HTTP response (connection refused, timeout, DNS failure)
+    counts as not listening.
+    """
+    cj = http.cookiejar.CookieJar()
+    opener = _opener(cj)
+    req = urllib.request.Request(
+        "http://%s:%d/login" % (config["_resolved_host"], port)
+    )
+    try:
+        with opener.open(req, timeout=timeout) as r:
+            return r.status == 200
+    except urllib.error.HTTPError as e:
+        return e.code in (401, 403)
+    except Exception:
+        return False
+
+
+# How many times each configured port is probed, and how long to wait
+# between rounds, before concluding nothing is listening.
+_PROBE_ATTEMPTS = 3
+_PROBE_RETRY_DELAY_SECONDS = 5
+
+
+class NoJupyterError(RuntimeError):
+    """No Jupyter server answered on any configured port."""
+
+
+def resolve_base(config=None):
+    """Pick the live server: first configured port, then the fallbacks,
+    in config order. Each port is probed several times over a few
+    seconds, so a server that is still starting up is not missed.
+    Returns the base URL of the first answering port.
+
+    Raises NoJupyterError if no configured port answers at all,
+    instead of silently returning the first port.
+    """
+    config = config or get_config()
+    host = config["_resolved_host"]
+    ports = config["_resolved_ports"]
+    for attempt in range(1, _PROBE_ATTEMPTS + 1):
+        for port in ports:
+            if _probe_port(config, port):
+                return "http://%s:%d" % (host, port)
+        if attempt < _PROBE_ATTEMPTS:
+            time.sleep(_PROBE_RETRY_DELAY_SECONDS)
+    raise NoJupyterError(
+        "no Jupyter listening on any configured port: tried %s on "
+        "port(s) %s (%d attempts over ~%d seconds); check that Jupyter "
+        "is running on the PC and that the Tailscale connection is up."
+        % (
+            host,
+            ", ".join(str(p) for p in ports),
+            _PROBE_ATTEMPTS,
+            _PROBE_ATTEMPTS * _PROBE_RETRY_DELAY_SECONDS,
+        )
+    )
+
+
+def get_base():
+    global _base_cache
+    if _base_cache is None:
+        _base_cache = resolve_base()
+    return _base_cache
+
+
+def login(opener, cj, config=None, base=None):
+    """Log in; returns the URL the server lands on after login.
+
+    Raises RuntimeError with a message that distinguishes the cases:
+    the server cannot be reached at all, versus the server answered
+    but rejected the password (HTTP 403). The password file is named
+    as a suspect whenever authentication fails.
+    """
+    config = config or get_config()
+    base = base or get_base()
+    pw_file = config["_resolved_password_file"]
+    try:
+        req = urllib.request.Request(base + "/login")
+        with opener.open(req, timeout=30) as r:
+            r.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(
+            "cannot log in to Jupyter at %s: the server answered HTTP %d "
+            "on the login page; check the server, not the network."
+            % (base, e.code)
+        )
+    except urllib.error.URLError as e:
+        raise RuntimeError(
+            "cannot reach Jupyter at %s: %s; check that Jupyter is "
+            "running on the PC and that the Tailscale connection is up."
+            % (base, e.reason)
+        )
+    xsrf = _xsrf(cj)
+    if not xsrf:
+        raise RuntimeError("no _xsrf cookie from login page")
+    data = urllib.parse.urlencode(
+        {"password": _read_password(config), "_xsrf": xsrf}
+    ).encode()
+    req = urllib.request.Request(base + "/login", data=data, method="POST")
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        with opener.open(req, timeout=30) as r:
+            r.read()
+            return r.geturl()
+    except urllib.error.HTTPError as e:
+        if e.code == 403:
+            raise RuntimeError(
+                "login failed: Jupyter rejected the password (HTTP 403) "
+                "at %s; suspect the password file: %s -- check it holds "
+                "the password Jupyter was started with." % (base, pw_file)
+            )
+        raise RuntimeError(
+            "login failed: Jupyter answered HTTP %d to the login request "
+            "at %s." % (e.code, base)
+        )
+    except urllib.error.URLError as e:
+        raise RuntimeError(
+            "cannot reach Jupyter at %s during login: %s; check that "
+            "Jupyter is running on the PC and that the Tailscale "
+            "connection is up." % (base, e.reason)
+        )
+
+
+def login_session(config=None):
+    """Log in and return (opener, cookie_jar, base_url).
+
+    Raises RuntimeError if login fails (still at the login page).
+    """
+    config = config or get_config()
+    cj = http.cookiejar.CookieJar()
+    opener = _opener(cj)
+    base = resolve_base(config)
+    final_url = login(opener, cj, config=config, base=base)
+    if "/login" in final_url:
+        raise RuntimeError(
+            "login failed: still at login page after submitting the "
+            "password; the server did not accept it. Suspect the "
+            "password file: %s -- check it holds the password Jupyter "
+            "was started with." % config["_resolved_password_file"]
+        )
+    return opener, cj, base
+
+
+def cookie_header(cj):
+    return "; ".join("%s=%s" % (c.name, c.value) for c in cj)
+
+
+def api_get(opener, cj, path, base=None):
+    base = base or get_base()
+    req = urllib.request.Request(base + path)
+    xsrf = _xsrf(cj)
+    if xsrf:
+        req.add_header("X-XSRFToken", xsrf)
+    with opener.open(req, timeout=60) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def api_put_text(opener, cj, path, content, base=None):
+    """Create/overwrite a text file under the server root. Returns its metadata."""
+    base = base or get_base()
+    url = base + "/api/contents/" + "/".join(
+        urllib.parse.quote(s) for s in path.split("/")
+    )
+    body = json.dumps(
+        {"type": "file", "format": "text", "content": content}
+    ).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="PUT")
+    req.add_header("Content-Type", "application/json")
+    xsrf = _xsrf(cj)
+    if xsrf:
+        req.add_header("X-XSRFToken", xsrf)
+    with opener.open(req, timeout=60) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def list_kernels(opener, cj, base=None):
+    """Return the list of kernels currently on the server."""
+    result = api_get(opener, cj, "/api/kernels", base=base)
+    return result if isinstance(result, list) else []
+
+
+def main():
+    try:
+        opener, cj, base = login_session()
+    except (FileNotFoundError, ValueError, RuntimeError) as e:
+        print("ERROR:", e)
+        sys.exit(1)
+    print("login ok, base:", base)
+    status = api_get(opener, cj, "/api/status", base=base)
+    print("api/status:", json.dumps(status))
+    contents = api_get(opener, cj, "/api/contents/", base=base)
+    names = [c["name"] for c in contents.get("content", [])]
+    print("root contents:", json.dumps(names, ensure_ascii=False))
+    print("kernels:", len(list_kernels(opener, cj, base=base)))
+
+
+if __name__ == "__main__":
+    main()

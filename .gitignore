@@ -1,0 +1,53 @@
+# 機密與本機產物一律不進版控
+.env
+*.env
+
+# 密碼檔（Jupyter 密碼、文字檔交接的密碼）
+*password*
+*Password*
+*passwd*
+
+# 狀態旗標檔
+*.flag
+
+# Log 檔
+*.log
+logs/
+
+# Token 與金鑰
+*token*
+*Token*
+*.pem
+*.key
+*.pfx
+*.p12
+
+# API key 相關
+*api_key*
+*apikey*
+
+# 本機設定檔（內含 IP、帳號、路徑等個人值）
+config.local.*
+*.local.json
+settings.local.*
+jupyter/config.json
+MuseBridgeTray.settings.json
+
+# 執行期狀態檔
+watchdog_pause_until.txt
+watchdog_hb_state.txt
+watchdog_hb_state-*.txt
+heartbeat.txt
+heartbeat-*.txt
+failure_budget.json
+wmi-task-status.json
+EXIT.txt
+*.status.json
+__pycache__/
+*.pyc
+
+# 編譯產物
+*.exe
+*.msi
+bin/
+obj/

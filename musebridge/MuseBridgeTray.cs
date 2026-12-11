@@ -1,0 +1,2177 @@
+﻿// MuseBridgeTray.cs — MuseBridge 執行期本體（系統匣圖示 + 看門狗）
+// 執行期從同目錄的 MuseBridgeTray.settings.json 讀取環境設定（安裝第 5 步
+// 必寫入安裝當下的 UserProfile，讓 S4U 登入前啟動時 Jupyter 找得到密碼檔，
+// 原始碼內無任何寫死的個人路徑）；其餘未指定的鍵或缺少設定檔時使用內建預設值
+// （單一安裝佈局：Jupyter 在 C:\jupyter-env、port 8888、根目錄 C:\）。
+//
+// 圖示：綠＝Jupyter 運行中且 Tailscale 已連線；黃＝啟動中／Tailscale 未連線；
+//       紅＝Jupyter 崩潰或 port 被佔用；灰＝Jupyter 已停止。
+// 看門狗：每分鐘由排程 MuseBridge-Watchdog 以 --watchdog 呼叫；心跳連續兩次
+// 未變才重啟 Tray；維護暫停用 watchdog_pause_until.txt（ISO-8601 UTC，
+// 上限 15 分鐘，超過 15 分鐘的暫停要求會被箝制為 15 分鐘並記入 log，
+// 不會被靜默刪除）；user_stopped.flag 擋看門狗拉回。
+// 「結束」只停止 Jupyter，不停 Tailscale。
+// Jupyter 綁定 Tailscale IPv4 位址（取不到位址時拒絕啟動，不會退回
+// 0.0.0.0）；佔用 port 時先驗證是否為本站 Jupyter，否則顯示衝突狀態。
+// 心跳與看門狗狀態檔按 headless／UI 模式分開寫（檔名含模式，內容含 PID）。
+// 24 小時內自動重啟失敗達上限時寫入 failure_budget.json 並進入
+// 「需要留意」狀態，需使用者手動重啟才清除。
+// Log 超過 1MB 輪替（.1 備份）。Jupyter 崩潰約數秒內自動重啟，
+// 連續 3 次快速失敗則冷卻 10 分鐘再重試。
+// 編譯：用 .NET Framework 的 csc.exe（Windows 10 / 11 通常已內建 .NET Framework 4.x，不需另裝 Visual Studio）
+//   C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /out:MuseBridgeTray.exe /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Windows.Forms.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Drawing.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.Extensions.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Management.dll MuseBridgeTray.cs
+//   （四個參照須用完整路徑，只寫檔名會編譯失敗；已在本機以此指令編譯驗證通過。）
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Management;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace MuseBridgeTray
+{
+    static class Program
+    {
+        static Mutex trayMutex;
+        static Mutex headlessMutex;
+        static Mutex uiActiveMutex;
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+            {
+                try { Core.Log("tray.log", "Unhandled exception: " + e.ExceptionObject); } catch { }
+                try { Core.Log("headless.log", "Unhandled exception: " + e.ExceptionObject); } catch { }
+                Environment.Exit(1);
+            };
+
+            if (args.Length > 0 && args[0] == "--watchdog")
+            {
+                Core.ProcessMode = "watchdog";
+                WatchdogCheck();
+                return;
+            }
+
+            bool headless = args.Length > 0 && args[0] == "--headless";
+            Core.ProcessMode = headless ? "headless" : "ui";
+            if (headless)
+            {
+                bool createdH;
+                headlessMutex = CreateTrayMutex("MuseBridgeHeadlessMutex", out createdH);
+                if (headlessMutex != null && !createdH) return;
+                Headless.Run();
+                GC.KeepAlive(headlessMutex);
+                return;
+            }
+
+            bool created;
+            trayMutex = CreateTrayMutex("MuseBridgeTrayMutex", out created);
+            if (trayMutex != null && !created) return;
+            bool createdUi;
+            uiActiveMutex = CreateTrayMutex("MuseBridgeUIActive", out createdUi);
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new TrayApp());
+            GC.KeepAlive(trayMutex);
+            GC.KeepAlive(uiActiveMutex);
+        }
+
+        // Single-instance mutex. Global\ needs the SeCreateGlobalPrivilege
+        // privilege, which a non-elevated tray does not have: creating it
+        // throws UnauthorizedAccessException and the tray would crash-loop
+        // on every start. Try Global\ first (so a boot headless instance
+        // and a login UI instance in different sessions still see each
+        // other when possible), fall back to Local\ on access denial.
+        // If even Local\ cannot be created, return null and run without the
+        // single-instance guard rather than crashing.
+        static Mutex CreateTrayMutex(string baseName, out bool created)
+        {
+            created = false;
+            Mutex m = TryCreateTrayMutex("Global\\" + baseName, out created);
+            if (m != null) return m;
+            // Global\ failed (usually UnauthorizedAccessException for a
+            // non-elevated tray); fall back to Local\.
+            m = TryCreateTrayMutex("Local\\" + baseName, out created);
+            if (m == null)
+            {
+                try { Core.Log("tray.log", "Could not create mutex " + baseName + " (access denied in both Global and Local namespaces); running without single-instance guard"); } catch { }
+            }
+            return m;
+        }
+
+        // Returns null when the mutex cannot be created or opened at all.
+        // On AbandonedMutexException the previous owner died holding the
+        // mutex; re-open it and take ownership with a non-blocking WaitOne.
+        static Mutex TryCreateTrayMutex(string fullName, out bool created)
+        {
+            created = false;
+            try
+            {
+                return new Mutex(true, fullName, out created);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+            catch (AbandonedMutexException)
+            {
+                try
+                {
+                    Mutex m = Mutex.OpenExisting(fullName);
+                    created = m.WaitOne(0);
+                    return m;
+                }
+                catch { return null; }
+            }
+            catch { return null; }
+        }
+
+        static int RunSchtasks(string task)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(@"C:\Windows\System32\schtasks.exe",
+                "/run /tn \"" + task + "\"");
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            using (Process sp = Process.Start(psi))
+            {
+                sp.WaitForExit(15000);
+                try { return sp.ExitCode; } catch { return -1; }
+            }
+        }
+
+        static HashSet<int> UiTrayPids(int self)
+        {
+            HashSet<int> set = new HashSet<int>();
+            foreach (Process p in Process.GetProcessesByName("MuseBridgeTray"))
+            {
+                if (p.Id == self) continue;
+                // Only trays from this same install folder count; when the
+                // exe path cannot be read, include the pid (fail-open for
+                // detection — a missed fresh tray only delays the restart
+                // check by one cycle, it never kills anything).
+                try { if (p.SessionId > 0 && IsSameBaseDirOrUnknown(p)) set.Add(p.Id); } catch { }
+                p.Dispose();
+            }
+            return set;
+        }
+
+        // Strict check for the kill path: when the exe path cannot be read
+        // the process is NOT treated as ours, so it is never killed.
+        static bool IsSameBaseDir(Process p)
+        {
+            try
+            {
+                string file = p.MainModule.FileName;
+                if (string.IsNullOrEmpty(file)) return false;
+                string dir = Path.GetDirectoryName(file);
+                return string.Equals(dir, Core.BaseDir, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        static bool IsSameBaseDirOrUnknown(Process p)
+        {
+            try
+            {
+                string file = p.MainModule.FileName;
+                if (string.IsNullOrEmpty(file)) return true;
+                string dir = Path.GetDirectoryName(file);
+                return string.Equals(dir, Core.BaseDir, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return true; }
+        }
+
+        static bool WatchdogPaused()
+        {
+            try
+            {
+                string path = Path.Combine(Core.BaseDir, "watchdog_pause_until.txt");
+                if (!File.Exists(path)) return false;
+                DateTime until;
+                string text = File.ReadAllText(path).Trim();
+                if (!DateTime.TryParse(text, null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out until))
+                {
+                    File.Delete(path);
+                    return false;
+                }
+                DateTime now = DateTime.UtcNow;
+                if (now < until)
+                {
+                    // A pause longer than 15 minutes is clamped to now+15min
+                    // and written back, instead of deleting the pause file
+                    // (the old behaviour silently un-paused maintenance and
+                    // let the watchdog restart the tray mid-work).
+                    if ((until - now).TotalMinutes > 15)
+                    {
+                        DateTime clamped = now.AddMinutes(15);
+                        try
+                        {
+                            File.WriteAllText(path, clamped.ToString("o"));
+                            Core.Log("watchdog.log", "Watchdog pause clamped to 15 minutes (requested until " + text + ")");
+                        }
+                        catch { }
+                    }
+                    return true;
+                }
+                File.Delete(path);
+                return false;
+            }
+            catch { return false; }
+        }
+
+        static void WatchdogCheck()
+        {
+            try
+            {
+                if (WatchdogPaused()) return;
+                string flag = Path.Combine(Core.BaseDir, "user_stopped.flag");
+                if (File.Exists(flag)) return;
+
+                int self = Process.GetCurrentProcess().Id;
+                List<Process> others = new List<Process>();
+                foreach (Process p in Process.GetProcessesByName("MuseBridgeTray"))
+                {
+                    if (p.Id == self) continue;
+                    // Kill scope: only trays launched from this same BaseDir.
+                    // A tray from another install (different folder) is
+                    // never killed from here.
+                    if (!IsSameBaseDir(p)) { p.Dispose(); continue; }
+                    others.Add(p);
+                }
+
+                if (others.Count > 0)
+                {
+                    // Per-mode heartbeats (heartbeat-ui.txt /
+                    // heartbeat-headless.txt, content "pid=<pid> mode=<mode>
+                    // <ISO-8601 UTC>") so the boot headless tray and the
+                    // login UI tray never overwrite each other's heartbeat.
+                    // Each mode gets its own two-strike state file
+                    // (watchdog_hb_state-<mode>.txt); a stale tray is killed
+                    // only on the second consecutive strike for its own mode.
+                    // Two-strike: a tray that merely slept/woke refreshes its
+                    // heartbeat within seconds of waking, so by the next run
+                    // the timestamp has changed and no kill happens.
+                    foreach (string mode in new string[] { "ui", "headless" })
+                    {
+                        int hbPid;
+                        long hbTicks;
+                        double hbAge;
+                        if (!Core.TryReadHeartbeat(mode, out hbPid, out hbTicks, out hbAge)) continue;
+                        Process target = null;
+                        foreach (Process p in others) { if (p.Id == hbPid) { target = p; break; } }
+                        if (target == null) continue;
+                        double procAge = 0;
+                        try { procAge = (DateTime.Now - target.StartTime).TotalSeconds; } catch { }
+                        string statePath = Path.Combine(Core.BaseDir, "watchdog_hb_state-" + mode + ".txt");
+                        if (procAge <= 120 || hbAge <= 150)
+                        {
+                            try { File.WriteAllText(statePath, hbTicks.ToString()); } catch { }
+                            continue;
+                        }
+                        long seenTicks = 0;
+                        bool struckBefore = false;
+                        try
+                        {
+                            if (File.Exists(statePath))
+                            {
+                                string[] parts = File.ReadAllText(statePath).Trim().Split(' ');
+                                long.TryParse(parts[0], out seenTicks);
+                                struckBefore = parts.Length > 1 && parts[1] == "struck";
+                            }
+                        }
+                        catch { }
+                        if (!(struckBefore && seenTicks == hbTicks))
+                        {
+                            try { File.WriteAllText(statePath, hbTicks.ToString() + " struck"); } catch { }
+                            Core.Log("watchdog.log", "Tray heartbeat stale (" + mode + " pid " + hbPid + ", " + (int)hbAge + "s), first strike, waiting one cycle");
+                            continue;
+                        }
+                        Core.Log("watchdog.log", "Tray heartbeat stale (" + mode + " pid " + hbPid + ", " + (int)hbAge + "s) on two consecutive checks, restarting tray");
+                        try { target.Kill(); } catch { }
+                        try { target.WaitForExit(5000); } catch { }
+                        try { File.Delete(statePath); } catch { }
+                        Thread.Sleep(2000);
+                    }
+
+                    // Fallback: a tray with no per-mode heartbeat file at all
+                    // (crashed before its first write, or an older build still
+                    // writing the legacy heartbeat.txt). Same two-strike rule
+                    // against the combined heartbeat age, tracked in the
+                    // legacy watchdog_hb_state.txt.
+                    List<Process> unmatched = new List<Process>();
+                    foreach (Process p in others)
+                    {
+                        bool matched = false;
+                        foreach (string mode in new string[] { "ui", "headless" })
+                        {
+                            int hbPid; long t; double a;
+                            if (Core.TryReadHeartbeat(mode, out hbPid, out t, out a) && hbPid == p.Id) matched = true;
+                        }
+                        if (!matched) unmatched.Add(p);
+                    }
+                    if (unmatched.Count > 0)
+                    {
+                        double hbAge = Core.HeartbeatAgeSeconds();
+                        long hbTicks = 0;
+                        try { hbTicks = File.GetLastWriteTimeUtc(Path.Combine(Core.BaseDir, "heartbeat.txt")).Ticks; } catch { }
+                        string statePath = Path.Combine(Core.BaseDir, "watchdog_hb_state.txt");
+                        long seenTicks = 0;
+                        bool struckBefore = false;
+                        try
+                        {
+                            if (File.Exists(statePath))
+                            {
+                                string[] parts = File.ReadAllText(statePath).Trim().Split(' ');
+                                long.TryParse(parts[0], out seenTicks);
+                                struckBefore = parts.Length > 1 && parts[1] == "struck";
+                            }
+                        }
+                        catch { }
+                        bool stale = false;
+                        foreach (Process p in unmatched)
+                        {
+                            double age = 0;
+                            try { age = (DateTime.Now - p.StartTime).TotalSeconds; } catch { }
+                            if (age > 120 && hbAge > 150) stale = true;
+                        }
+                        if (!stale)
+                        {
+                            try { File.WriteAllText(statePath, hbTicks.ToString()); } catch { }
+                        }
+                        else if (!(struckBefore && seenTicks == hbTicks))
+                        {
+                            try { File.WriteAllText(statePath, hbTicks.ToString() + " struck"); } catch { }
+                            Core.Log("watchdog.log", "Tray heartbeat stale (" + (int)hbAge + "s, no per-mode file), first strike, waiting one cycle");
+                        }
+                        else
+                        {
+                            Core.Log("watchdog.log", "Tray heartbeat stale (" + (int)hbAge + "s, no per-mode file) on two consecutive checks, restarting tray");
+                            foreach (Process p in unmatched)
+                            {
+                                try { p.Kill(); } catch { }
+                                try { p.WaitForExit(5000); } catch { }
+                            }
+                            try { File.Delete(statePath); } catch { }
+                            Thread.Sleep(2000);
+                        }
+                    }
+                }
+
+                // A tray from this BaseDir is still running (healthy, or
+                // already struck once and waiting a cycle): do not start
+                // another one via the scheduled tasks.
+                if (others.Count > 0)
+                {
+                    bool anyAlive = false;
+                    foreach (Process p in others)
+                    {
+                        try { if (!p.HasExited) anyAlive = true; } catch { anyAlive = true; }
+                    }
+                    if (anyAlive) return;
+                }
+
+                // Try the UI tray first; the interactive task only starts when
+                // the user actually has a logon session. Require a NEW Session>0
+                // tray PID (not a pre-existing dying one) within 15s.
+                HashSet<int> before = UiTrayPids(self);
+                int rc = RunSchtasks("MuseBridge-Login");
+                for (int i = 0; i < 15; i++)
+                {
+                    Thread.Sleep(1000);
+                    HashSet<int> now = UiTrayPids(self);
+                    bool fresh = false;
+                    foreach (int pid in now) { if (!before.Contains(pid)) fresh = true; }
+                    if (fresh)
+                    {
+                        Core.Log("watchdog.log", "Tray missing, started MuseBridge-Login (UI)");
+                        return;
+                    }
+                }
+                if (Core.HasBootTask)
+                {
+                    Core.Log("watchdog.log", "Tray missing, UI task did not start (schtasks rc=" + rc + "), starting MuseBridge-Boot");
+                    RunSchtasks("MuseBridge-Boot");
+                }
+                else
+                {
+                    Core.Log("watchdog.log", "Tray missing, UI task did not start (schtasks rc=" + rc + "); no Boot task installed, waiting for next cycle");
+                }
+            }
+            catch (Exception ex)
+            {
+                try { Core.Log("watchdog.log", "WatchdogCheck error: " + ex.Message); } catch { }
+            }
+        }
+    }
+
+    static class Core
+    {
+        // ---- MuseBridge settings ----
+        // MuseBridgeTray.settings.json next to this exe, written by install
+        // step 5 (docs/install-steps.md) with the install-time UserProfile,
+        // and by hand when overriding other built-in defaults:
+        //   { "JupyterExe": "<venv>\\Scripts\\jupyter.exe",
+        //     "UserProfile": "<user profile dir>", "Port": 8888,
+        //     "HasBootTask": true|false, "TailscaleExe": "<path>",
+        //     "RootDir": "<jupyter root dir>" }
+        // Missing file / missing keys fall back to the defaults below, so the
+        // tray also runs standalone. No personal path is compiled in.
+        public static readonly string BaseDir = InitBaseDir();
+        public static readonly string JupyterExe = InitJupyterExe();
+        public static readonly string TailscaleExe = InitTailscaleExe();
+        public static readonly string UserProfile = InitUserProfile();
+        public static readonly int Port = InitPort();
+        public static readonly bool HasBootTask = InitHasBootTask();
+        public static readonly string RootDir = InitRootDir();
+        public static readonly bool IsElevated = InitIsElevated();
+
+        // "headless" for the boot instance, "ui" for the login tray,
+        // "watchdog" for --watchdog runs. Set by Program.Main; used to keep
+        // heartbeat/state files per process.
+        public static string ProcessMode = "ui";
+
+        // Last reason Jupyter was refused to start (Tailscale address
+        // unknown). Empty when the last start attempt was fine.
+        public static string BindFailureReason = "";
+
+        static string InitBaseDir()
+        {
+            try
+            {
+                string dir = AppDomain.CurrentDomain.BaseDirectory;
+                if (!string.IsNullOrEmpty(dir)) return dir.TrimEnd('\\');
+            }
+            catch { }
+            return Directory.GetCurrentDirectory();
+        }
+
+        static Dictionary<string, object> settingsCache;
+        static bool settingsLoaded = false;
+
+        static Dictionary<string, object> Settings()
+        {
+            if (!settingsLoaded)
+            {
+                settingsLoaded = true;
+                try
+                {
+                    string path = Path.Combine(BaseDir, "MuseBridgeTray.settings.json");
+                    if (File.Exists(path))
+                    {
+                        JavaScriptSerializer ser = new JavaScriptSerializer();
+                        settingsCache = ser.Deserialize<Dictionary<string, object>>(
+                            File.ReadAllText(path));
+                    }
+                }
+                catch { settingsCache = null; }
+            }
+            return settingsCache;
+        }
+
+        static string SettingString(string key, string fallback)
+        {
+            try
+            {
+                Dictionary<string, object> d = Settings();
+                if (d == null) return fallback;
+                object v;
+                if (d.TryGetValue(key, out v) && v != null) return v.ToString();
+            }
+            catch { }
+            return fallback;
+        }
+
+        static string InitTailscaleExe()
+        {
+            string fromSettings = SettingString("TailscaleExe", null);
+            if (!string.IsNullOrEmpty(fromSettings) && File.Exists(fromSettings)) return fromSettings;
+            // PATH first (a user install or a newer installer location).
+            try
+            {
+                string pathEnv = Environment.GetEnvironmentVariable("PATH");
+                if (!string.IsNullOrEmpty(pathEnv))
+                {
+                    foreach (string dir in pathEnv.Split(';'))
+                    {
+                        if (string.IsNullOrEmpty(dir)) continue;
+                        try
+                        {
+                            string cand = Path.Combine(dir.Trim(), "tailscale.exe");
+                            if (File.Exists(cand)) return cand;
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            // Registry: the uninstall entry's InstallLocation, best effort.
+            // (Key may not exist on every install; the hardcoded fallback
+            // below still applies.)
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(
+                    @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Tailscale"))
+                {
+                    if (key != null)
+                    {
+                        object loc = key.GetValue("InstallLocation");
+                        if (loc != null)
+                        {
+                            string cand = Path.Combine(loc.ToString(), "tailscale.exe");
+                            if (File.Exists(cand)) return cand;
+                        }
+                        object uninst = key.GetValue("UninstallString");
+                        if (uninst != null)
+                        {
+                            string s = uninst.ToString().Trim().Trim('"');
+                            string dir = Path.GetDirectoryName(s);
+                            if (!string.IsNullOrEmpty(dir))
+                            {
+                                string cand = Path.Combine(dir, "tailscale.exe");
+                                if (File.Exists(cand)) return cand;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return @"C:\Program Files\Tailscale\tailscale.exe";
+        }
+
+        static string InitRootDir()
+        {
+            string fromSettings = SettingString("RootDir", null);
+            if (!string.IsNullOrEmpty(fromSettings)) return fromSettings;
+            return @"C:\";
+        }
+
+        static bool InitIsElevated()
+        {
+            try
+            {
+                WindowsIdentity id = WindowsIdentity.GetCurrent();
+                WindowsPrincipal p = new WindowsPrincipal(id);
+                return p.IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        static string InitJupyterExe()
+        {
+            string fromSettings = SettingString("JupyterExe", null);
+            if (!string.IsNullOrEmpty(fromSettings)) return fromSettings;
+            // Single install layout: the venv lives at C:\jupyter-env.
+            return @"C:\jupyter-env\Scripts\jupyter.exe";
+        }
+
+        static string InitUserProfile()
+        {
+            string fromSettings = SettingString("UserProfile", null);
+            if (!string.IsNullOrEmpty(fromSettings)) return fromSettings;
+            string profile = Environment.GetEnvironmentVariable("USERPROFILE");
+            return string.IsNullOrEmpty(profile) ? "" : profile;
+        }
+
+        static int InitPort()
+        {
+            string raw = SettingString("Port", null);
+            int port;
+            if (!string.IsNullOrEmpty(raw) && int.TryParse(raw, out port)
+                && port > 0 && port < 65536) return port;
+            return 8888;
+        }
+
+        static bool InitHasBootTask()
+        {
+            try
+            {
+                Dictionary<string, object> d = Settings();
+                if (d == null) return true;
+                object v;
+                if (d.TryGetValue("HasBootTask", out v) && v is bool) return (bool)v;
+            }
+            catch { }
+            return true;
+        }
+
+        static readonly object logLock = new object();
+        static readonly long startTimestamp = Stopwatch.GetTimestamp();
+
+        public static double NowSec()
+        {
+            return (Stopwatch.GetTimestamp() - startTimestamp) / (double)Stopwatch.Frequency;
+        }
+
+        static readonly Dictionary<string, int> logWriteCounts = new Dictionary<string, int>();
+
+        public static void Log(string logFile, string msg)
+        {
+            try
+            {
+                lock (logLock)
+                {
+                    File.AppendAllText(Path.Combine(BaseDir, logFile),
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + msg + "\r\n");
+                    int c;
+                    logWriteCounts.TryGetValue(logFile, out c);
+                    c++;
+                    if (c >= 100)
+                    {
+                        c = 0;
+                        RotateLog(logFile, 1024 * 1024);
+                    }
+                    logWriteCounts[logFile] = c;
+                }
+            }
+            catch { }
+        }
+
+        public static void RotateLog(string logFile, long maxBytes)
+        {
+            try
+            {
+                string path = Path.Combine(BaseDir, logFile);
+                FileInfo fi = new FileInfo(path);
+                if (fi.Exists && fi.Length > maxBytes)
+                {
+                    string old = path + ".1";
+                    if (File.Exists(old)) File.Delete(old);
+                    File.Move(path, old);
+                }
+            }
+            catch { }
+        }
+
+        // Heartbeat file per process mode: heartbeat-ui.txt for the login
+        // tray, heartbeat-headless.txt for the boot instance. Content
+        // "pid=<pid> mode=<mode> <ISO-8601 UTC>" so the watchdog can tell
+        // which process wrote it. The two processes never overwrite each
+        // other. The legacy heartbeat.txt is no longer written.
+        public static string HeartbeatFileName(string mode)
+        {
+            return "heartbeat-" + mode + ".txt";
+        }
+
+        public static void WriteHeartbeat()
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(BaseDir, HeartbeatFileName(ProcessMode)),
+                    "pid=" + Process.GetCurrentProcess().Id + " mode=" + ProcessMode + " " +
+                    DateTime.UtcNow.ToString("o"));
+            }
+            catch { }
+        }
+
+        // Reads one mode's heartbeat file. Returns false when the file is
+        // missing or unreadable.
+        public static bool TryReadHeartbeat(string mode, out int pid, out long ticks, out double ageSeconds)
+        {
+            pid = -1;
+            ticks = 0;
+            ageSeconds = 999999;
+            try
+            {
+                string path = Path.Combine(BaseDir, HeartbeatFileName(mode));
+                if (!File.Exists(path)) return false;
+                ticks = File.GetLastWriteTimeUtc(path).Ticks;
+                ageSeconds = (DateTime.UtcNow - File.GetLastWriteTimeUtc(path)).TotalSeconds;
+                string text = File.ReadAllText(path);
+                foreach (string part in text.Split(' '))
+                {
+                    if (part.StartsWith("pid=")) int.TryParse(part.Substring(4), out pid);
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // Freshest heartbeat across both modes (plus the legacy file, kept
+        // as a fallback for mixed old/new builds during upgrade).
+        public static double HeartbeatAgeSeconds()
+        {
+            double best = 999999;
+            foreach (string mode in new string[] { "ui", "headless" })
+            {
+                int pid; long ticks; double age;
+                if (TryReadHeartbeat(mode, out pid, out ticks, out age) && age < best) best = age;
+            }
+            try
+            {
+                string path = Path.Combine(BaseDir, "heartbeat.txt");
+                if (File.Exists(path))
+                {
+                    double age = (DateTime.UtcNow - File.GetLastWriteTimeUtc(path)).TotalSeconds;
+                    if (age < best) best = age;
+                }
+            }
+            catch { }
+            return best;
+        }
+
+        // ---------- 24h failure budget / needs-attention state ----------
+        // Persistent state file: failure_budget.json next to the exe.
+        // Fields:
+        //   windowStartUtc : ISO-8601 UTC start of the current 24h window
+        //   failureCount   : auto-restart failures recorded in this window
+        //   budgetLimit    : failures allowed per window (10)
+        //   needsAttention : true once failureCount reaches budgetLimit
+        //   lastFailureUtc : ISO-8601 UTC of the most recent failure
+        //   lastKind       : kind of the most recent failure
+        //   ("crash" = Jupyter exited 3x quickly, "health-restart" = 3x
+        //   unresponsive restarts in 10 min)
+        // When needsAttention is true the tray shows the "attention" state
+        // and the headless instance stops auto-starting Jupyter. Only a
+        // user action (Restart / Stop-then-Start in the tray menu) clears it
+        // via ClearFailureBudget(). A new 24h window resets the count.
+        public const string FailureBudgetFile = "failure_budget.json";
+        public const int FailureBudgetLimit = 10;
+        static readonly object budgetLock = new object();
+
+        static Dictionary<string, object> LoadFailureBudget()
+        {
+            try
+            {
+                string path = Path.Combine(BaseDir, FailureBudgetFile);
+                if (!File.Exists(path)) return null;
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                return ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
+            }
+            catch { return null; }
+        }
+
+        static void SaveFailureBudget(Dictionary<string, object> d)
+        {
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                File.WriteAllText(Path.Combine(BaseDir, FailureBudgetFile), ser.Serialize(d));
+            }
+            catch { }
+        }
+
+        public static bool NeedsAttention()
+        {
+            lock (budgetLock)
+            {
+                Dictionary<string, object> d = LoadFailureBudget();
+                if (d == null) return false;
+                object v;
+                if (!d.TryGetValue("needsAttention", out v) || !(v is bool) || !(bool)v) return false;
+                // A stale window no longer counts: the next RecordFailure
+                // resets it, and the state is reported as clear.
+                if (d.TryGetValue("windowStartUtc", out v) && v != null)
+                {
+                    DateTime start;
+                    if (DateTime.TryParse(v.ToString(), null,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out start) &&
+                        (DateTime.UtcNow - start).TotalHours >= 24) return false;
+                }
+                return true;
+            }
+        }
+
+        public static void RecordFailure(string kind)
+        {
+            lock (budgetLock)
+            {
+                Dictionary<string, object> d = LoadFailureBudget();
+                DateTime now = DateTime.UtcNow;
+                int count = 0;
+                DateTime windowStart = now;
+                if (d != null)
+                {
+                    object v;
+                    if (d.TryGetValue("windowStartUtc", out v) && v != null)
+                    {
+                        DateTime parsed;
+                        if (DateTime.TryParse(v.ToString(), null,
+                            System.Globalization.DateTimeStyles.RoundtripKind, out parsed))
+                            windowStart = parsed;
+                    }
+                    if ((now - windowStart).TotalHours < 24 &&
+                        d.TryGetValue("failureCount", out v) && v != null)
+                    {
+                        try { count = Convert.ToInt32(v); } catch { count = 0; }
+                    }
+                    else
+                    {
+                        // New window: reset the count and the attention flag.
+                        windowStart = now;
+                        count = 0;
+                    }
+                }
+                else
+                {
+                    d = new Dictionary<string, object>();
+                }
+                count++;
+                d["windowStartUtc"] = windowStart.ToString("o");
+                d["failureCount"] = count;
+                d["budgetLimit"] = FailureBudgetLimit;
+                d["needsAttention"] = count >= FailureBudgetLimit;
+                d["lastFailureUtc"] = now.ToString("o");
+                d["lastKind"] = kind;
+                SaveFailureBudget(d);
+                if (count >= FailureBudgetLimit)
+                {
+                    Log("tray.log", "Failure budget exhausted: " + count + "/" + FailureBudgetLimit +
+                        " auto-restart failures in 24h (last: " + kind + "); needs attention, auto-start paused until the user restarts Jupyter");
+                    Log("headless.log", "Failure budget exhausted: " + count + "/" + FailureBudgetLimit +
+                        " auto-restart failures in 24h (last: " + kind + "); needs attention, auto-start paused until the user restarts Jupyter");
+                }
+            }
+        }
+
+        public static void ClearFailureBudget()
+        {
+            lock (budgetLock)
+            {
+                try { File.Delete(Path.Combine(BaseDir, FailureBudgetFile)); } catch { }
+            }
+        }
+
+        public static string RunCapture(string exe, string args, int timeoutMs)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                StringBuilder sb = new StringBuilder();
+                using (Process p = new Process())
+                {
+                    p.StartInfo = psi;
+                    p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
+                    { if (e.Data != null) { lock (sb) sb.AppendLine(e.Data); } };
+                    p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
+                    { if (e.Data != null) { lock (sb) sb.AppendLine(e.Data); } };
+                    p.Start();
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        try { p.Kill(); } catch { }
+                        p.WaitForExit(3000);
+                    }
+                    else
+                    {
+                        p.WaitForExit();
+                    }
+                    try { p.CancelOutputRead(); } catch { }
+                    try { p.CancelErrorRead(); } catch { }
+                    try { p.StandardOutput.Close(); } catch { }
+                    try { p.StandardError.Close(); } catch { }
+                }
+                lock (sb) return sb.ToString();
+            }
+            catch { return ""; }
+        }
+
+        // ---------- Tailscale ----------
+
+        static Dictionary<string, object> ParseStatus(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            try
+            {
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                ser.MaxJsonLength = 4 * 1024 * 1024;
+                return ser.Deserialize<Dictionary<string, object>>(json);
+            }
+            catch { return null; }
+        }
+
+        public static string GetStatusJson()
+        {
+            return RunCapture(TailscaleExe, "status --json", 10000);
+        }
+
+        public static string GetBackendState(string json)
+        {
+            Dictionary<string, object> d = ParseStatus(json);
+            if (d == null) return string.IsNullOrEmpty(json) ? "(no response)" : "(unknown)";
+            object v;
+            if (d.TryGetValue("BackendState", out v) && v != null) return v.ToString();
+            return "(unknown)";
+        }
+
+        public static bool IsOnline(string json)
+        {
+            Dictionary<string, object> d = ParseStatus(json);
+            if (d == null) return false;
+            object v;
+            if (!d.TryGetValue("BackendState", out v) || v == null || v.ToString() != "Running") return false;
+            object selfObj;
+            if (!d.TryGetValue("Self", out selfObj)) return false;
+            Dictionary<string, object> self = selfObj as Dictionary<string, object>;
+            if (self == null) return false;
+            object online;
+            if (!self.TryGetValue("Online", out online)) return false;
+            return online is bool && (bool)online;
+        }
+
+        public static bool CheckTailscale()
+        {
+            return IsOnline(GetStatusJson());
+        }
+
+        // The Tailscale IPv4 address of this machine, from
+        // `tailscale status --json` (Self.TailscaleIPs, first IPv4 entry).
+        // Returns null when Tailscale is not responding or reports no IPv4
+        // address. Jupyter is bound to this address; there is no fallback
+        // to 0.0.0.0 anywhere in the tray.
+        public static string GetTailscaleIPv4()
+        {
+            try
+            {
+                Dictionary<string, object> d = ParseStatus(GetStatusJson());
+                if (d == null) return null;
+                object selfObj;
+                if (!d.TryGetValue("Self", out selfObj)) return null;
+                Dictionary<string, object> self = selfObj as Dictionary<string, object>;
+                if (self == null) return null;
+                object ipsObj;
+                if (!self.TryGetValue("TailscaleIPs", out ipsObj)) return null;
+                ArrayList ips = ipsObj as ArrayList;
+                if (ips == null) return null;
+                foreach (object ip in ips)
+                {
+                    if (ip == null) continue;
+                    string s = ip.ToString();
+                    if (!string.IsNullOrEmpty(s) && s.IndexOf('.') >= 0 && s.IndexOf(':') < 0) return s;
+                }
+                return null;
+            }
+            catch { return null; }
+        }
+
+        static string cachedBindIp = null;
+        static double cachedBindIpSec = -10000;
+
+        // Cached bind address. A found address is cached for 5 minutes; a
+        // miss (Tailscale down) is cached for 60 seconds so a failing
+        // lookup does not stall every start/health check with a 10s
+        // `tailscale status` call.
+        public static string GetBindIp()
+        {
+            double now = NowSec();
+            if (cachedBindIp != null)
+            {
+                if (now - cachedBindIpSec < 300) return cachedBindIp;
+            }
+            else if (now - cachedBindIpSec < 60 && cachedBindIpSec > -10000)
+            {
+                return null;
+            }
+            string ip = GetTailscaleIPv4();
+            cachedBindIp = ip;
+            cachedBindIpSec = now;
+            return ip;
+        }
+
+        static int tsBusy = 0;
+        static double lastNeedsLoginLogSec = -10000;
+
+        public static bool EnsureTailscale(string logFile)
+        {
+            if (Interlocked.CompareExchange(ref tsBusy, 1, 0) != 0)
+            {
+                // Another repair is already running; just report current state.
+                return CheckTailscale();
+            }
+            try
+            {
+                string json = GetStatusJson();
+                if (IsOnline(json)) return true;
+
+                string state = GetBackendState(json);
+                if (state == "(no response)" || state == "(unknown)")
+                {
+                    // Service repair via sc.exe needs admin rights. A
+                    // non-elevated tray must not attempt it: the calls
+                    // fail, and the tray must say so plainly instead of
+                    // silently looping.
+                    if (!IsElevated)
+                    {
+                        Log(logFile, "Tailscale service not responding (" + state + ") and tray is not elevated; skipping service repair (sc.exe needs admin). Start Tailscale once as admin, or sign in again.");
+                        return false;
+                    }
+                    Log(logFile, "Tailscale service not responding (" + state + "), starting service");
+                    RunCapture("sc.exe", "start Tailscale", 20000);
+                    Thread.Sleep(3000);
+                    json = GetStatusJson();
+                    if (IsOnline(json)) { Log(logFile, "Tailscale online after service start"); return true; }
+                    state = GetBackendState(json);
+                    if (state == "(no response)" || state == "(unknown)")
+                    {
+                        Log(logFile, "Tailscale service still down, resetting start type to auto");
+                        RunCapture("sc.exe", "config Tailscale start= auto", 15000);
+                        RunCapture("sc.exe", "start Tailscale", 20000);
+                        Thread.Sleep(3000);
+                        json = GetStatusJson();
+                        if (IsOnline(json)) { Log(logFile, "Tailscale online after service config reset"); return true; }
+                        state = GetBackendState(json);
+                    }
+                }
+
+                if (state == "NeedsLogin")
+                {
+                    if (NowSec() - lastNeedsLoginLogSec > 600)
+                    {
+                        lastNeedsLoginLogSec = NowSec();
+                        Log(logFile, "Tailscale needs login (BackendState=NeedsLogin); manual sign-in required");
+                    }
+                    return false;
+                }
+
+                Log(logFile, "Tailscale not online (BackendState=" + state + "), running tailscale up");
+                RunCapture(TailscaleExe, "up", 30000);
+                string lastState = "";
+                for (int i = 0; i < 45; i++)
+                {
+                    Thread.Sleep(2000);
+                    json = GetStatusJson();
+                    if (IsOnline(json)) { Log(logFile, "Tailscale online"); return true; }
+                    string st = GetBackendState(json);
+                    if (st != lastState) { Log(logFile, "Tailscale BackendState=" + st); lastState = st; }
+                    if (st == "NeedsLogin") break;
+                }
+                Log(logFile, "Tailscale still not online after 90s (BackendState=" + GetBackendState(json) + ")");
+                return false;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref tsBusy, 0);
+            }
+        }
+
+        // ---------- Jupyter ----------
+
+        public static bool PortListening()
+        {
+            try
+            {
+                // No socket is created: ask the OS for the listener table.
+                // (Socket connect probes leak GC-deferred Event handles and
+                // leave TIME_WAIT entries at 20 checks/min.)
+                System.Net.IPEndPoint[] listeners =
+                    System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
+                foreach (System.Net.IPEndPoint ep in listeners)
+                {
+                    if (ep.Port == Port) return true;
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        public static int FindPidByPort()
+        {
+            string s = RunCapture("netstat.exe", "-ano", 15000);
+            string[] lines = s.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string line in lines)
+            {
+                string[] parts = line.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 5 && parts[0] == "TCP" &&
+                    parts[1].EndsWith(":" + Port) && parts[3] == "LISTENING")
+                {
+                    int pid;
+                    if (int.TryParse(parts[4], out pid)) return pid;
+                }
+            }
+            return -1;
+        }
+
+        public static bool IsJupyterPid(int pid)
+        {
+            if (pid <= 0) return false;
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                    "SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + pid))
+                {
+                    foreach (ManagementObject mo in searcher.Get())
+                    {
+                        object cl = mo["CommandLine"];
+                        if (cl == null) return false;
+                        string cmd = cl.ToString();
+                        return cmd.IndexOf("jupyter-lab", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                               cmd.IndexOf("jupyter.exe", StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool JupyterProcessExists()
+        {
+            try
+            {
+                Process[] a = Process.GetProcessesByName("jupyter-lab");
+                bool found = a.Length > 0;
+                foreach (Process p in a) p.Dispose();
+                if (found) return true;
+                Process[] b = Process.GetProcessesByName("jupyter");
+                found = b.Length > 0;
+                foreach (Process p in b) p.Dispose();
+                return found;
+            }
+            catch { }
+            return false;
+        }
+
+        // Unauthenticated GET probe of one Jupyter endpoint on the Tailscale
+        // bind address (127.0.0.1 only as a last resort when no bind address
+        // is known). True when the response looks like a Jupyter server:
+        // HTTP 200 with a Tornado Server header, or a body containing
+        // _xsrf / Jupyter (login page) or started / kernels (api/status).
+        static bool ProbeHttp(string path)
+        {
+            try
+            {
+                string host = GetBindIp();
+                if (string.IsNullOrEmpty(host)) host = "127.0.0.1";
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(
+                    "http://" + host + ":" + Port + path);
+                req.Timeout = 4000;
+                req.Method = "GET";
+                req.KeepAlive = false;
+                req.Proxy = null;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    if (resp.StatusCode != HttpStatusCode.OK) return false;
+                    string server = resp.Headers["Server"];
+                    if (server != null && server.IndexOf("Tornado", StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                    using (StreamReader sr = new StreamReader(resp.GetResponseStream()))
+                    {
+                        char[] buf = new char[8192];
+                        int n = sr.Read(buf, 0, buf.Length);
+                        string body = new string(buf, 0, n);
+                        return body.IndexOf("_xsrf", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                               body.IndexOf("Jupyter", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                               body.IndexOf("started", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                               body.IndexOf("kernels", StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
+                }
+            }
+            catch (WebException ex)
+            {
+                if (ex.Response != null)
+                {
+                    using (HttpWebResponse resp = (HttpWebResponse)ex.Response)
+                    {
+                        return resp.StatusCode == HttpStatusCode.OK;
+                    }
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        public static bool JupyterHealthy()
+        {
+            return ProbeHttp("/login");
+        }
+
+        // Is the process listening on our port really OUR Jupyter? Try the
+        // unauthenticated /api/status endpoint first, then the /login page.
+        // A foreign process (another web server, another Jupyter on a
+        // different account) fails both probes and must NOT be adopted.
+        public static bool IsOurJupyter()
+        {
+            if (ProbeHttp("/api/status")) return true;
+            return ProbeHttp("/login");
+        }
+
+        // Returns the started cmd process, or null when an existing/starting
+        // Jupyter was adopted (adopted=true) instead of starting a duplicate.
+        // When the port is already held by something that is NOT our Jupyter,
+        // conflict=true and nothing is adopted or started: the caller must
+        // show the conflict state and tell the user how to find the owner
+        // (netstat -ano).
+        public static Process StartJupyterGuarded(string logFile, out bool adopted, out bool conflict)
+        {
+            adopted = false;
+            conflict = false;
+            if (PortListening())
+            {
+                if (IsOurJupyter())
+                {
+                    Log(logFile, "Adopted existing Jupyter on port " + Port + " (verified via /api/status + /login probe)");
+                    adopted = true;
+                    return null;
+                }
+                int ownerPid = FindPidByPort();
+                conflict = true;
+                Log(logFile, "Port " + Port + " is held by a process that is not our Jupyter (pid " +
+                    (ownerPid > 0 ? ownerPid.ToString() : "unknown") +
+                    "); not adopting. Find the owner with: netstat -ano | findstr :" + Port);
+                return null;
+            }
+            if (JupyterProcessExists())
+            {
+                Log(logFile, "Jupyter process exists but port not listening yet, waiting");
+                for (int i = 0; i < 20; i++)
+                {
+                    Thread.Sleep(1000);
+                    if (PortListening())
+                    {
+                        if (IsOurJupyter())
+                        {
+                            Log(logFile, "Adopted existing Jupyter on port " + Port);
+                            adopted = true;
+                            return null;
+                        }
+                        int ownerPid = FindPidByPort();
+                        conflict = true;
+                        Log(logFile, "Port " + Port + " is held by a process that is not our Jupyter (pid " +
+                            (ownerPid > 0 ? ownerPid.ToString() : "unknown") +
+                            "); not adopting. Find the owner with: netstat -ano | findstr :" + Port);
+                        return null;
+                    }
+                    if (!JupyterProcessExists()) break;
+                }
+            }
+            return StartJupyterProcess(logFile);
+        }
+
+        // Backwards-compatible overload (no conflict reporting).
+        public static Process StartJupyterGuarded(string logFile, out bool adopted)
+        {
+            bool conflict;
+            return StartJupyterGuarded(logFile, out adopted, out conflict);
+        }
+
+        static double lastBindFailLogSec = -10000;
+
+        static Process StartJupyterProcess(string logFile)
+        {
+            RotateLog("jupyter.log", 5 * 1024 * 1024);
+
+            // Bind to the Tailscale IPv4 address. If it cannot be
+            // determined, refuse to start: silently falling back to
+            // 0.0.0.0 would expose Jupyter on every network (including
+            // public Wi-Fi). The caller reports BindFailureReason to the
+            // user; the log line is throttled to once a minute.
+            string bindIp = GetBindIp();
+            if (string.IsNullOrEmpty(bindIp))
+            {
+                BindFailureReason = "Could not determine the Tailscale IPv4 address (tailscale status gave no address); Jupyter was not started, and will not fall back to 0.0.0.0.";
+                if (NowSec() - lastBindFailLogSec > 60)
+                {
+                    lastBindFailLogSec = NowSec();
+                    Log(logFile, "Refusing to start Jupyter: " + BindFailureReason);
+                }
+                return null;
+            }
+            BindFailureReason = "";
+
+            // Redirect output straight to the log file via cmd, so Jupyter's
+            // output handles survive tray restarts (no pipe orphaning).
+            // The served root is passed explicitly with
+            // --ServerApp.root_dir instead of relying on WorkingDirectory.
+            // Double trailing backslashes before the closing quote so Windows
+            // CommandLineToArgvW does not treat \" (e.g. "C:\") as an escaped quote.
+            string quotedRootDir = RootDir;
+            int trailingSlashes = 0;
+            for (int i = quotedRootDir.Length - 1; i >= 0 && quotedRootDir[i] == '\\'; i--) trailingSlashes++;
+            if (trailingSlashes > 0) quotedRootDir += new string('\\', trailingSlashes);
+            string cmdArgs = "/c \"\"" + JupyterExe + "\" lab --ip=" + bindIp + " --port=" + Port +
+                " --no-browser --ServerApp.port_retries=0 --ServerApp.root_dir=\"" + quotedRootDir +
+                "\" >> \"" +
+                Path.Combine(BaseDir, "jupyter.log") + "\" 2>&1\"";
+            ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", cmdArgs);
+            psi.WorkingDirectory = BaseDir;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+
+            string profile = Environment.GetEnvironmentVariable("USERPROFILE");
+            if (!string.IsNullOrEmpty(UserProfile) && !string.Equals(profile, UserProfile, StringComparison.OrdinalIgnoreCase))
+            {
+                psi.EnvironmentVariables["USERPROFILE"] = UserProfile;
+                psi.EnvironmentVariables["HOME"] = UserProfile;
+                psi.EnvironmentVariables["APPDATA"] = UserProfile + @"\AppData\Roaming";
+                psi.EnvironmentVariables["LOCALAPPDATA"] = UserProfile + @"\AppData\Local";
+                psi.EnvironmentVariables["HOMEDRIVE"] = UserProfile.Length >= 2
+                    ? UserProfile.Substring(0, 2) : "C:";
+                psi.EnvironmentVariables["HOMEPATH"] = UserProfile.Length > 2
+                    ? UserProfile.Substring(2) : @"\Users\Default";
+                psi.EnvironmentVariables["TEMP"] = UserProfile + @"\AppData\Local\Temp";
+                psi.EnvironmentVariables["TMP"] = UserProfile + @"\AppData\Local\Temp";
+                Log(logFile, "Adjusted child env USERPROFILE to " + UserProfile +
+                    " (was " + (profile == null ? "(null)" : profile) + ")");
+            }
+
+            Process p = new Process();
+            p.StartInfo = psi;
+            p.EnableRaisingEvents = true;
+            p.Exited += delegate(object s, EventArgs e)
+            { Log(logFile, "Jupyter process exited"); };
+            p.Start();
+            Log(logFile, "Jupyter started, pid " + p.Id);
+            return p;
+        }
+
+        public static void KillPidTree(int pid, string logFile)
+        {
+            if (pid <= 0) return;
+            Log(logFile, "Killing pid " + pid);
+            RunCapture("taskkill.exe", "/PID " + pid + " /T /F", 20000);
+        }
+
+        // Kill whoever owns the Jupyter port, but only if it is really Jupyter.
+        // Returns false when a foreign process holds the port.
+        public static bool KillPortOwnerIfJupyter(string logFile)
+        {
+            int pid = FindPidByPort();
+            if (pid <= 0) return true;
+            if (!IsJupyterPid(pid))
+            {
+                Log(logFile, "Port " + Port + " held by non-Jupyter pid " + pid + "; not killing");
+                return false;
+            }
+            KillPidTree(pid, logFile);
+            return true;
+        }
+
+        public static bool UiActiveExists()
+        {
+            // The UI tray creates this mutex in Global\ when it can, Local\
+            // when it cannot (non-elevated); check both namespaces.
+            foreach (string ns in new string[] { "Global\\", "Local\\" })
+            {
+                try
+                {
+                    Mutex m = Mutex.OpenExisting(ns + "MuseBridgeUIActive");
+                    m.Close();
+                    return true;
+                }
+                catch (UnauthorizedAccessException) { }
+                catch { }
+            }
+            return false;
+        }
+    }
+
+    static class Headless
+    {
+        const string LogFile = "headless.log";
+
+        public static void Run()
+        {
+            Directory.CreateDirectory(Core.BaseDir);
+            Core.RotateLog(LogFile, 1024 * 1024);
+            try { File.Delete(Path.Combine(Core.BaseDir, "user_stopped.flag")); } catch { }
+            Core.WriteHeartbeat();
+            Core.Log(LogFile, "Headless started (boot mode)");
+            bool tsOk = false;
+            Thread tsThread = new Thread((ThreadStart)delegate
+            {
+                tsOk = Core.EnsureTailscale(LogFile);
+            });
+            tsThread.IsBackground = true; tsThread.Start();
+
+            Process child = null;
+            double lastStartSec = -10000;
+            double runningSinceSec = -1;
+            int crashCount = 0;
+            bool blocked = false;
+            double blockedAtSec = 0;
+            int unhealthyStreak = 0;
+            int cycle = 0;
+            bool portConflict = false;
+            int conflictPid = -1;
+            double uiSeenSec = -1;
+            bool attentionLogged = false;
+
+            while (true)
+            {
+                Core.WriteHeartbeat();
+                cycle++;
+                if (File.Exists(Path.Combine(Core.BaseDir, "user_stopped.flag")))
+                {
+                    Core.Log(LogFile, "User stop flag present, headless exiting");
+                    return;
+                }
+                // 24h failure budget exhausted: stop auto-starting until the
+                // user clears it from the tray. Heartbeat and UI handover
+                // below still run.
+                if (Core.NeedsAttention())
+                {
+                    if (!attentionLogged)
+                    {
+                        attentionLogged = true;
+                        Core.Log(LogFile, "Failure budget exhausted (24h); needs attention — headless will not auto-start Jupyter until the user restarts it from the tray");
+                    }
+                }
+                if (cycle % 12 == 0)
+                {
+                    Thread t = new Thread((ThreadStart)delegate
+                    {
+                        bool ok = Core.CheckTailscale();
+                        if (!ok) ok = Core.EnsureTailscale(LogFile);
+                        tsOk = ok;
+                    });
+                    t.IsBackground = true; t.Start();
+                }
+
+                if (blocked && Core.NowSec() - blockedAtSec >= 600)
+                {
+                    blocked = false;
+                    crashCount = 0;
+                    Core.Log(LogFile, "Auto-start cooldown over, retrying");
+                }
+
+                bool listening = Core.PortListening();
+                if (!listening) portConflict = false;
+                bool healthy = false;
+                if (listening)
+                {
+                    bool due = portConflict ? (cycle % 12 == 0) : (cycle % 3 == 0 || unhealthyStreak > 0);
+                    if (due)
+                    {
+                        healthy = Core.JupyterHealthy();
+                        if (healthy)
+                        {
+                            unhealthyStreak = 0;
+                            portConflict = false;
+                            conflictPid = -1;
+                            if (runningSinceSec < 0) runningSinceSec = Core.NowSec();
+                            if (Core.NowSec() - runningSinceSec > 300) crashCount = 0;
+                        }
+                        else
+                        {
+                            unhealthyStreak++;
+                            if (!portConflict)
+                                Core.Log(LogFile, "Jupyter unhealthy streak=" + unhealthyStreak);
+                            if (unhealthyStreak >= 3)
+                            {
+                                unhealthyStreak = 0;
+                                int ownerPid = Core.FindPidByPort();
+                                if (ownerPid > 0 && !Core.IsJupyterPid(ownerPid))
+                                {
+                                    if (!portConflict || conflictPid != ownerPid)
+                                        Core.Log(LogFile, "Port " + Core.Port + " held by non-Jupyter pid " + ownerPid + "; backing off");
+                                    portConflict = true;
+                                    conflictPid = ownerPid;
+                                }
+                                else
+                                {
+                                    Core.Log(LogFile, "Jupyter unresponsive, restarting it");
+                                    Core.KillPortOwnerIfJupyter(LogFile);
+                                    child = null;
+                                    runningSinceSec = -1;
+                                    listening = false;
+                                }
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    runningSinceSec = -1;
+                }
+
+                bool uiActive = Core.UiActiveExists();
+                if (uiActive && uiSeenSec < 0) uiSeenSec = Core.NowSec();
+
+                if (!listening && !uiActive)
+                {
+                    bool childExited = false;
+                    try { childExited = (child != null && child.HasExited); } catch { }
+                    if (childExited)
+                    {
+                        if (Core.NowSec() - lastStartSec < 60) crashCount++;
+                        child = null;
+                        Core.Log(LogFile, "Jupyter exited, crashCount=" + crashCount);
+                        if (crashCount >= 3)
+                        {
+                            blocked = true;
+                            blockedAtSec = Core.NowSec();
+                            Core.RecordFailure("crash");
+                            Core.Log(LogFile, "Auto-start blocked after 3 quick failures, retry in 10 min");
+                        }
+                    }
+                    if (!blocked && !Core.NeedsAttention() && child == null)
+                    {
+                        try
+                        {
+                            bool adopted;
+                            bool conflict;
+                            child = Core.StartJupyterGuarded(LogFile, out adopted, out conflict);
+                            if (conflict)
+                            {
+                                portConflict = true;
+                                conflictPid = Core.FindPidByPort();
+                            }
+                            else if (!adopted) lastStartSec = Core.NowSec();
+                        }
+                        catch (Exception ex)
+                        {
+                            Core.Log(LogFile, "StartJupyter failed: " + ex.Message);
+                            crashCount++;
+                            if (crashCount >= 3) { blocked = true; blockedAtSec = Core.NowSec(); Core.RecordFailure("crash"); }
+                        }
+                    }
+                }
+
+                // Hand over to the UI tray as soon as it exists: exit when
+                // Jupyter is up, crash-blocked, no child is mid-start, or a
+                // 30s grace has passed. Never keep starting Jupyter behind
+                // the UI tray's back.
+                if (uiActive)
+                {
+                    bool childGone = false;
+                    try { childGone = (child == null || child.HasExited); } catch { childGone = true; }
+                    if (listening || blocked || childGone || Core.NowSec() - uiSeenSec > 30)
+                    {
+                        Core.Log(LogFile, "UI instance detected, handing over and exiting");
+                        return;
+                    }
+                }
+
+                Thread.Sleep(5000);
+            }
+        }
+    }
+
+    class TrayApp : ApplicationContext
+    {
+        const string LogFile = "tray.log";
+
+        NotifyIcon tray;
+        Control uiMarshaler;
+        ToolStripMenuItem statusItem;
+        ToolStripMenuItem toggleItem;
+        System.Windows.Forms.Timer timer;
+        volatile Process jupyterProc;
+        volatile bool desiredRunning = true;
+        volatile bool starting = false;
+        volatile bool exiting = false;
+        int seqActive = 0;
+        volatile bool monListening = false;
+        volatile bool monTsOk = false;
+        volatile bool monPortConflict = false;
+        int monUnhealthyStreak = 0;
+        int lastConflictPid = -1;
+        int healthRestartCount = 0;
+        double healthRestartWindowSec = -10000;
+        int tickErrors = 0;
+        volatile bool tailscaleOk = false;
+        volatile bool autoStartBlocked = false;
+        volatile bool bindFailed = false;
+        double lastBindRetrySec = -10000;
+        double blockedAtSec = 0;
+        double lastStartSec = -10000;
+        double runningSinceSec = -1;
+        bool portConflict = false;
+        int tick = 0;
+        volatile int crashCount = 0;
+        string lastState = "";
+        string lastText = "";
+
+        static readonly Icon iconGreen = MakeIcon(Color.FromArgb(46, 204, 113));
+        static readonly Icon iconGold = MakeIcon(Color.Gold);
+        static readonly Icon iconRed = MakeIcon(Color.FromArgb(231, 76, 60));
+        static readonly Icon iconGray = MakeIcon(Color.Gray);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern bool DestroyIcon(IntPtr hIcon);
+
+        static Icon MakeIcon(Color c)
+        {
+            using (Bitmap bmp = new Bitmap(32, 32))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using (SolidBrush b = new SolidBrush(c))
+                        g.FillEllipse(b, 3, 3, 26, 26);
+                    using (Pen p = new Pen(Color.FromArgb(60, 60, 60), 2))
+                        g.DrawEllipse(p, 3, 3, 26, 26);
+                }
+                IntPtr h = bmp.GetHicon();
+                Icon icon = (Icon)Icon.FromHandle(h).Clone();
+                DestroyIcon(h);
+                return icon;
+            }
+        }
+
+        static Icon IconFor(string state)
+        {
+            if (state == "running") return iconGreen;
+            if (state == "crashed" || state == "conflict" || state == "attention" || state == "bindfailed") return iconRed;
+            if (state == "stopped") return iconGray;
+            return iconGold;
+        }
+
+        public TrayApp()
+        {
+            Directory.CreateDirectory(Core.BaseDir);
+            Core.RotateLog(LogFile, 1024 * 1024);
+            try { File.Delete(Path.Combine(Core.BaseDir, "user_stopped.flag")); } catch { }
+            Core.WriteHeartbeat();
+            Core.Log(LogFile, "Tray started");
+            CleanupRuntimeFiles();
+
+            tray = new NotifyIcon();
+            tray.Icon = iconGold;
+            tray.Text = "MuseBridge: starting";
+            tray.Visible = true;
+            tray.DoubleClick += delegate { OpenBrowser(); };
+
+            ContextMenuStrip menu = new ContextMenuStrip();
+            statusItem = new ToolStripMenuItem("狀態：啟動中");
+            statusItem.Enabled = false;
+            menu.Items.Add(statusItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("開啟 JupyterLab", null, delegate { OpenBrowser(); });
+            menu.Items.Add("查看 Jupyter 紀錄", null, delegate { OpenFile(Path.Combine(Core.BaseDir, "jupyter.log")); });
+            menu.Items.Add("查看 Tray 紀錄", null, delegate { OpenFile(Path.Combine(Core.BaseDir, "tray.log")); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("重新啟動 Jupyter", null, delegate { RestartJupyter(); });
+            toggleItem = new ToolStripMenuItem("停止 Jupyter", null, delegate { ToggleJupyter(); });
+            menu.Items.Add(toggleItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("結束（停止 Jupyter）", null, delegate { ExitApp(); });
+            tray.ContextMenuStrip = menu;
+
+            uiMarshaler = new Control();
+            IntPtr handle = uiMarshaler.Handle;
+
+            timer = new System.Windows.Forms.Timer();
+            timer.Interval = 3000;
+            timer.Tick += OnTick;
+            timer.Start();
+
+            Thread mon = new Thread(MonitorLoop);
+            mon.IsBackground = true;
+            mon.Start();
+
+            Thread t = new Thread(StartSequence);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void CleanupRuntimeFiles()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(Core.UserProfile)) return;
+                string dir = Path.Combine(Core.UserProfile, @"AppData\Roaming\jupyter\runtime");
+                if (!Directory.Exists(dir)) return;
+                DateTime cutoff = DateTime.Now.AddDays(-7);
+                foreach (string pattern in new string[] { "jpserver-*.json", "kernel-*.json", "jpserver-*-open.html" })
+                {
+                    foreach (string f in Directory.GetFiles(dir, pattern))
+                    {
+                        try
+                        {
+                            if (File.GetLastWriteTime(f) < cutoff) File.Delete(f);
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        void SetState(string state, string text, bool balloon)
+        {
+            if (uiMarshaler.InvokeRequired)
+            {
+                uiMarshaler.BeginInvoke(new Action(delegate { SetState(state, text, balloon); }));
+                return;
+            }
+            if (state != lastState)
+            {
+                tray.Icon = IconFor(state);
+                Core.Log(LogFile, "State -> " + state + " (" + text + ")");
+                if (balloon)
+                {
+                    tray.BalloonTipTitle = "MuseBridge";
+                    tray.BalloonTipText = text;
+                    tray.ShowBalloonTip(4000);
+                }
+            }
+            if (text != lastText)
+            {
+                tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
+                statusItem.Text = "狀態：" + text;
+            }
+            lastState = state;
+            lastText = text;
+        }
+
+        void StartSequence()
+        {
+            if (Interlocked.Exchange(ref seqActive, 1) == 1) return;
+            try
+            {
+                starting = true;
+                SetState("starting", "啟動中：確認 Tailscale", false);
+                tailscaleOk = Core.EnsureTailscale(LogFile);
+                if (Core.PortListening())
+                {
+                    // Verify before adopting: a foreign process on the port
+                    // is a conflict, not our Jupyter.
+                    if (Core.IsOurJupyter())
+                    {
+                        monListening = true;
+                        Core.Log(LogFile, "Existing Jupyter detected on port " + Core.Port + ", monitoring");
+                    }
+                    else
+                    {
+                        int ownerPid = Core.FindPidByPort();
+                        portConflict = true;
+                        Core.Log(LogFile, "Port " + Core.Port + " held by non-Jupyter pid " + ownerPid + "; not adopting. Find the owner with: netstat -ano | findstr :" + Core.Port);
+                    }
+                }
+                else if (desiredRunning)
+                {
+                    StartJupyter();
+                    Process jp = jupyterProc;
+                    for (int i = 0; i < 30; i++)
+                    {
+                        if (Core.PortListening()) { monListening = true; break; }
+                        bool exited = false;
+                        try { exited = (jp != null && jp.HasExited); } catch { }
+                        if (exited) break;
+                        Thread.Sleep(1000);
+                    }
+                }
+            }
+            finally
+            {
+                starting = false;
+                Interlocked.Exchange(ref seqActive, 0);
+            }
+        }
+
+        void StartJupyter()
+        {
+            try
+            {
+                bool alive = false;
+                try { alive = (jupyterProc != null && !jupyterProc.HasExited); } catch { }
+                if (alive)
+                {
+                    Core.Log(LogFile, "Jupyter process already running, skip duplicate start");
+                    return;
+                }
+                Core.Log(LogFile, "Starting Jupyter");
+                bool adopted;
+                bool conflict;
+                jupyterProc = Core.StartJupyterGuarded(LogFile, out adopted, out conflict);
+                if (conflict)
+                {
+                    portConflict = true;
+                    Core.Log(LogFile, "Port " + Core.Port + " held by another program; showing conflict state");
+                }
+                else if (!adopted)
+                {
+                    lastStartSec = Core.NowSec();
+                    if (jupyterProc == null && !string.IsNullOrEmpty(Core.BindFailureReason))
+                    {
+                        bindFailed = true;
+                        Core.Log(LogFile, "Jupyter not started: " + Core.BindFailureReason);
+                    }
+                    else bindFailed = false;
+                }
+                else bindFailed = false;
+            }
+            catch (Exception ex)
+            {
+                Core.Log(LogFile, "StartJupyter failed: " + ex.Message);
+                crashCount++;
+                if (crashCount >= 3)
+                {
+                    autoStartBlocked = true;
+                    blockedAtSec = Core.NowSec();
+                    Core.Log(LogFile, "Auto-start blocked after 3 quick failures, retry in 10 min");
+                }
+            }
+        }
+
+        void KillJupyter()
+        {
+            int pid = -1;
+            try
+            {
+                if (jupyterProc != null && !jupyterProc.HasExited) pid = jupyterProc.Id;
+            }
+            catch { }
+            if (pid > 0)
+            {
+                Core.KillPidTree(pid, LogFile);
+            }
+            else
+            {
+                Core.KillPortOwnerIfJupyter(LogFile);
+            }
+            jupyterProc = null;
+        }
+
+        void ToggleJupyter()
+        {
+            if (desiredRunning)
+            {
+                desiredRunning = false;
+                Thread t = new Thread((ThreadStart)delegate { KillJupyter(); Core.Log(LogFile, "Jupyter stopped by user"); });
+                t.IsBackground = true; t.Start();
+                toggleItem.Text = "啟動 Jupyter";
+            }
+            else
+            {
+                desiredRunning = true;
+                crashCount = 0;
+                autoStartBlocked = false;
+                bindFailed = false;
+                Core.ClearFailureBudget();
+                toggleItem.Text = "停止 Jupyter";
+                Thread t = new Thread(StartSequence);
+                t.IsBackground = true; t.Start();
+            }
+        }
+
+        void RestartJupyter()
+        {
+            desiredRunning = true;
+            crashCount = 0;
+            autoStartBlocked = false;
+            bindFailed = false;
+            Core.ClearFailureBudget();
+            starting = true;
+            toggleItem.Text = "停止 Jupyter";
+            Thread t = new Thread((ThreadStart)delegate
+            {
+                KillJupyter();
+                Thread.Sleep(2000);
+                StartSequence();
+            });
+            t.IsBackground = true; t.Start();
+        }
+
+        void ExitApp()
+        {
+            if (exiting) return;
+            exiting = true;
+            desiredRunning = false;
+            timer.Stop();
+            try { File.WriteAllText(Path.Combine(Core.BaseDir, "user_stopped.flag"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")); } catch { }
+            Core.Log(LogFile, "Tray exiting");
+            Thread t = new Thread((ThreadStart)delegate
+            {
+                KillJupyter();
+                uiMarshaler.BeginInvoke(new Action(delegate
+                {
+                    tray.Visible = false;
+                    Application.Exit();
+                }));
+            });
+            t.IsBackground = true; t.Start();
+        }
+
+        void OpenBrowser()
+        {
+            try
+            {
+                // Jupyter binds to the Tailscale address, not localhost.
+                string host = Core.GetBindIp();
+                if (string.IsNullOrEmpty(host)) host = "127.0.0.1";
+                Process.Start("http://" + host + ":" + Core.Port);
+            }
+            catch { }
+        }
+
+        void OpenFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) Process.Start("notepad.exe", "\"" + path + "\"");
+                else
+                {
+                    tray.BalloonTipTitle = "MuseBridge";
+                    tray.BalloonTipText = "紀錄檔尚未產生";
+                    tray.ShowBalloonTip(3000);
+                }
+            }
+            catch { }
+        }
+
+
+        void MonitorLoop()
+        {
+            double nextPort = 0;
+            double nextHealth = 0;
+            double nextTs = 30;
+            while (!exiting)
+            {
+                try
+                {
+                    double now = Core.NowSec();
+                    if (now >= nextPort)
+                    {
+                        monListening = Core.PortListening();
+                        if (!monListening) { monPortConflict = false; lastConflictPid = -1; }
+                        nextPort = now + 3;
+                    }
+
+                    if (monListening && now >= nextHealth)
+                    {
+                        bool healthy = Core.JupyterHealthy();
+                        if (healthy)
+                        {
+                            monUnhealthyStreak = 0;
+                            monPortConflict = false;
+                            lastConflictPid = -1;
+                            uiMarshaler.BeginInvoke(new Action(delegate { OnHealthOk(); }));
+                            nextHealth = now + 15;
+                        }
+                        else
+                        {
+                            monUnhealthyStreak++;
+                            if (!monPortConflict)
+                                Core.Log(LogFile, "Jupyter unhealthy streak=" + monUnhealthyStreak);
+                            if (monUnhealthyStreak >= 3)
+                            {
+                                monUnhealthyStreak = 0;
+                                int ownerPid = Core.FindPidByPort();
+                                bool ownerIsJupyter = ownerPid <= 0 || Core.IsJupyterPid(ownerPid);
+                                if (!ownerIsJupyter)
+                                {
+                                    monPortConflict = true;
+                                    if (lastConflictPid != ownerPid)
+                                    {
+                                        lastConflictPid = ownerPid;
+                                        Core.Log(LogFile, "Port " + Core.Port + " held by non-Jupyter pid " + ownerPid + "; backing off. Find the owner with: netstat -ano | findstr :" + Core.Port);
+                                    }
+                                    nextHealth = now + 60;
+                                }
+                                else
+                                {
+                                    nextHealth = now + 15;
+                                }
+                                int op = ownerPid;
+                                bool oij = ownerIsJupyter;
+                                uiMarshaler.BeginInvoke(new Action(delegate { OnHealthRestart(op, oij); }));
+                            }
+                            else
+                            {
+                                nextHealth = now + 1;
+                            }
+                        }
+                    }
+
+                    if (now >= nextTs)
+                    {
+                        nextTs = now + 60;
+                        Thread t = new Thread((ThreadStart)delegate
+                        {
+                            bool ok = Core.CheckTailscale();
+                            if (!ok && desiredRunning) ok = Core.EnsureTailscale(LogFile);
+                            monTsOk = ok;
+                            tailscaleOk = ok;
+                        });
+                        t.IsBackground = true; t.Start();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Core.Log(LogFile, "MonitorLoop error: " + ex.Message);
+                }
+                Thread.Sleep(250);
+            }
+        }
+
+        void OnHealthOk()
+        {
+            portConflict = false;
+            if (runningSinceSec < 0) runningSinceSec = Core.NowSec();
+            if (Core.NowSec() - runningSinceSec > 300) crashCount = 0;
+        }
+
+        // User-facing conflict text: names the remedy (netstat -ano) so the
+        // user can find the process holding the port.
+        string ConflictText()
+        {
+            return "Port " + Core.Port + " 被其他程式佔用，請用 netstat -ano 查 PID";
+        }
+
+        void OnHealthRestart(int ownerPid, bool ownerIsJupyter)
+        {
+            if (ownerPid > 0 && !ownerIsJupyter)
+            {
+                portConflict = true;
+                Core.Log(LogFile, "Port " + Core.Port + " held by non-Jupyter pid " + ownerPid + "; find the owner with: netstat -ano | findstr :" + Core.Port);
+                SetState("conflict", ConflictText(), true);
+                return;
+            }
+            portConflict = false;
+            if (starting) return;
+            double now = Core.NowSec();
+            if (now - healthRestartWindowSec > 600)
+            {
+                healthRestartWindowSec = now;
+                healthRestartCount = 0;
+            }
+            healthRestartCount++;
+            if (healthRestartCount >= 3)
+            {
+                autoStartBlocked = true;
+                blockedAtSec = now;
+                Core.RecordFailure("health-restart");
+                Core.Log(LogFile, "Auto-start blocked after 3 quick failures, retry in 10 min");
+                SetState("crashed", "Jupyter 連續啟動失敗，10 分鐘後自動重試", true);
+                return;
+            }
+            Core.Log(LogFile, "Jupyter unresponsive, restarting it");
+            starting = true;
+            SetState("starting", "Jupyter 無回應，重新啟動中", true);
+            Thread tr = new Thread((ThreadStart)delegate
+            {
+                KillJupyter();
+                Thread.Sleep(2000);
+                StartSequence();
+            });
+            tr.IsBackground = true; tr.Start();
+        }
+
+        void OnTick(object sender, EventArgs e)
+        {
+            try
+            {
+                OnTickInner();
+                tickErrors = 0;
+            }
+            catch (Exception ex)
+            {
+                tickErrors++;
+                Core.Log(LogFile, "OnTick error (" + tickErrors + "): " + ex.Message);
+                if (tickErrors >= 3)
+                {
+                    Core.Log(LogFile, "Too many tick errors, exiting for watchdog restart");
+                    Environment.Exit(1);
+                }
+            }
+        }
+
+        void OnTickInner()
+        {
+            tick++;
+            if (tick % 3 == 0) Core.WriteHeartbeat();
+
+            if (autoStartBlocked && Core.NowSec() - blockedAtSec >= 600)
+            {
+                autoStartBlocked = false;
+                crashCount = 0;
+                Core.Log(LogFile, "Auto-start cooldown over, retrying");
+            }
+
+            bool listening = monListening;
+
+            if (!desiredRunning)
+            {
+                SetState("stopped", "Jupyter 已停止", false);
+                return;
+            }
+
+            // Tailscale address could not be determined: Jupyter was refused
+            // to start (never 0.0.0.0). Show it plainly and retry once a
+            // minute in case Tailscale comes back.
+            if (bindFailed)
+            {
+                SetState("bindfailed", "無法取得 Tailscale 位址，Jupyter 未啟動", true);
+                if (Core.NowSec() - lastBindRetrySec > 60)
+                {
+                    lastBindRetrySec = Core.NowSec();
+                    Thread t = new Thread(StartSequence);
+                    t.IsBackground = true; t.Start();
+                }
+                return;
+            }
+
+            // 24h failure budget exhausted: no more auto-starts until the
+            // user restarts Jupyter from the tray menu.
+            if (Core.NeedsAttention())
+            {
+                SetState("attention", "需要留意：24 小時內自動重啟失敗已達上限，請檢查紀錄", true);
+                return;
+            }
+
+            if (starting)
+            {
+                SetState("starting", "啟動中", false);
+                return;
+            }
+
+            if (listening)
+            {
+                if (portConflict || monPortConflict)
+                {
+                    SetState("conflict", ConflictText(), false);
+                }
+                else if (tailscaleOk)
+                    SetState("running", "Jupyter 運行中，Tailscale 已連線", false);
+                else
+                    SetState("tsdown", "Jupyter 運行中，Tailscale 未連線", true);
+                return;
+            }
+
+            runningSinceSec = -1;
+            portConflict = false;
+
+            bool childExited = false;
+            try { childExited = (jupyterProc != null && jupyterProc.HasExited); } catch { }
+            if (childExited)
+            {
+                if (Core.NowSec() - lastStartSec < 60) crashCount++;
+                jupyterProc = null;
+                Core.Log(LogFile, "Jupyter exited, crashCount=" + crashCount);
+                if (crashCount >= 3)
+                {
+                    autoStartBlocked = true;
+                    blockedAtSec = Core.NowSec();
+                    Core.RecordFailure("crash");
+                    Core.Log(LogFile, "Auto-start blocked after 3 quick failures, retry in 10 min");
+                    SetState("crashed", "Jupyter 連續啟動失敗，10 分鐘後自動重試", true);
+                    return;
+                }
+            }
+
+            if (autoStartBlocked)
+            {
+                SetState("crashed", "Jupyter 連續啟動失敗，10 分鐘後自動重試", false);
+                return;
+            }
+
+            if (!starting)
+            {
+                SetState("starting", "啟動中", true);
+                Thread t = new Thread(StartSequence);
+                t.IsBackground = true; t.Start();
+            }
+        }
+
+    }
+}

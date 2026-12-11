@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>MuseBridge 使用教學</title>
+<style>
+  body { font-family: "Microsoft JhengHei", "PingFang TC", sans-serif; max-width: 820px; margin: 0 auto; padding: 32px 20px 64px; line-height: 1.75; color: #1f2430; }
+  h1 { font-size: 28px; border-bottom: 3px solid #5b8def; padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 40px; color: #274b8f; }
+  h3 { font-size: 17px; margin-top: 26px; }
+  code { background: #eef1f6; padding: 2px 6px; border-radius: 4px; font-family: Consolas, monospace; font-size: 0.92em; }
+  pre { background: #141a26; color: #d6e2ff; padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.6; }
+  pre code { background: none; padding: 0; color: inherit; }
+  .tag { display: inline-block; font-size: 12px; font-weight: bold; padding: 1px 8px; border-radius: 20px; margin-left: 6px; vertical-align: middle; }
+  .tag-manual { background: #fff3cd; color: #7a5b00; }
+  .tag-auto { background: #d4edda; color: #155724; }
+  .warn { background: #fff8e6; border-left: 4px solid #e6a700; padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  .danger { background: #fdecea; border-left: 4px solid #d93025; padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  .ok { background: #eaf6ec; border-left: 4px solid #2e7d32; padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+  th, td { border: 1px solid #d5dae3; padding: 8px 10px; text-align: left; font-size: 14px; }
+  th { background: #eef1f6; }
+  ol li, ul li { margin-bottom: 8px; }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; margin-right: 4px; }
+  .dot-green { background: #2ecc71; } .dot-gold { background: #f1c40f; }
+  .dot-red { background: #e74c3c; } .dot-gray { background: #888; }
+  .footer { margin-top: 48px; color: #888; font-size: 13px; border-top: 1px solid #ddd; padding-top: 12px; }
+</style>
+</head>
+<body>
+
+<div class="danger"><b>請先到你的 Windows 電腦前面再開始；手機只能看說明，不能安裝。</b><br>
+這份教學的每一步都要在 Windows 電腦上操作。手機 App 或網頁版 Muse 只能幫你看說明、回答問題，沒辦法替你安裝。</div>
+
+<h1>MuseBridge 使用教學</h1>
+<p>讓你的 Muse 連進你 Windows 電腦上的個人 JupyterLab，幫你讀寫檔案、執行程式。整個流程是：<b>Tailscale（安全連線）→ JupyterLab（你電腦上的伺服器）→ Tray 常駐自動啟動</b>。</p>
+
+<div class="warn"><b>先說清楚：這會給 Muse 多大的權限？</b><br>
+Muse 連上之後，可以讀寫<b>整顆 C: 磁碟上的檔案</b>並執行程式。因為第 6 步建立的排程是以<b>系統管理員權限（Highest）</b>啟動 Tray 與 Jupyter，所以 Jupyter 具有這台電腦的管理員權限（可以改動系統設定與系統資料夾）。Muse <b>看不到你的螢幕、不能動你的滑鼠鍵盤、也沒有你的 Windows 密碼</b>。只要關掉 Jupyter（見「日常使用」），連線就斷了。請只把密碼交給你自己的 Muse，不要給別人。</div>
+
+<h2>開始之前：準備清單</h2>
+<ul>
+  <li>一台 Windows 10 / 11 電腦（要保持開機，Muse 才能連；<b>筆電闔上或進入睡眠時，Tailscale 隧道會斷，Muse 就連不進來</b>，喚醒後要等 Tailscale 顯示 Connected 再連）</li>
+  <li>一個 <b>Tailscale</b> 帳號（免費版即可；還沒有帳號的話，先到 <code>https://login.tailscale.com/</code> 註冊一個免費帳號，再下載安裝）</li>
+  <li>你的 Muse（手機只能看說明，安裝一定要在這台 Windows 電腦前面做）</li>
+  <li>你的 Windows 帳號要有系統管理員權限：第 6–7 步必須在系統管理員身分的 PowerShell 裡跑（第 3、5 步寫入 <code>C:\</code> 根目錄也建議用系統管理員身分，做法見各步說明）</li>
+  <li>大約 30 分鐘，其中幾分鐘是等下載和安裝跑完</li>
+</ul>
+
+<h2>第 0 步：把檔案放到電腦上</h2>
+<p>先把這個 repo 的檔案放到這台電腦上的一個固定資料夾裡，二選一：</p>
+<ul>
+  <li><b>方法 A：下載 ZIP（不用會 git 也能裝）。</b>在電腦上打開這個 repo 的 GitHub 頁面，點綠色的 <code>&lt;&gt; Code</code> 按鈕 → <code>Download ZIP</code>，把 ZIP 存到桌面；在 ZIP 上按右鍵 →「解壓縮全部」，解到 <code>C:\MuseForWindows</code>（如果解壓後裡面多出一層 <code>MuseForWindows-main</code> 資料夾，把裡面的檔案與子資料夾全部移到 <code>C:\MuseForWindows</code> 根目錄）。</li>
+  <li><b>方法 B：git clone（會用 git 的人用這個）。</b>打開 PowerShell（按 <code>Win + X</code> 點「Windows PowerShell」或「終端機」，或按 <code>Win + R</code> 輸入 <code>powershell</code> 按 Enter），貼上這一句（把 <code>&lt;GitHub 帳號&gt;</code> 換成 repo 擁有者的帳號）：
+  <pre><code>git clone https://github.com/&lt;GitHub 帳號&gt;/MuseForWindows.git C:\MuseForWindows</code></pre></li>
+</ul>
+<p>完成後確認 <code>C:\MuseForWindows\musebridge\MuseBridgeTray.cs</code> 這個檔案存在，才往下走。</p>
+
+<h2>詳細步驟：共 10 步，照順序做</h2>
+<div class="danger"><b>最重要的規則：某一步失敗就停在那一步。</b><br>
+每一步下面都寫了「成功長這樣」和「失敗怎麼辦」。做完一步，先對一下成功長什麼樣子：對上了才往下一步；對不上就照「失敗怎麼辦」處理，修好、看到成功樣子再繼續。<b>不要帶著失敗的步驟往下做</b>，後面的步驟都建立在前面的步驟真的成功上面。卡住了就把畫面上的錯誤訊息原樣記下來，問你的 Muse。</div>
+
+<h3>第 1 步：安裝 Python</h3>
+<ol>
+  <li>打開 <code>https://www.python.org/downloads/</code>，下載最新版 Python（要 3.9 或更新版本）並安裝。</li>
+  <li><b>安裝時一定要勾選 Add python.exe to PATH</b>（在安裝畫面下方），否則後面會找不到 Python。</li>
+  <li>裝好後打開命令提示字元（按 <code>Win + R</code>，輸入 <code>cmd</code>，按 Enter），輸入下面這一句，按 Enter：
+  <pre><code>python --version</code></pre></li>
+</ol>
+<p><b>成功長這樣：</b>畫面顯示 <code>Python 3.9</code> 或更新的版本號（例如 <code>Python 3.12.0</code>）。</p>
+<div class="warn"><b>失敗怎麼辦：</b>如果輸入 <code>python --version</code> 後印出 <code>Python was not found... Microsoft Store</code> 或跳出 Microsoft Store 視窗，那表示 Python 其實還沒裝好，Windows 是用內建的程式捷徑把你帶去商店。請關掉商店，照上面第 1–2 步從 python.org 下載安裝，並確認安裝時有勾 Add python.exe to PATH（裝好後關掉視窗再重開）。如果 <code>python</code> 沒反應，也可以試試 <code>py --version</code>，有版本號一樣算成功，後面第 3 步就把 <code>python</code> 換成 <code>py</code>。</div>
+
+<h3>第 2 步：安裝 Tailscale 並登入</h3>
+<ol>
+  <li>先確認你已經有 Tailscale 免費帳號（還沒有的話，先到 <code>https://login.tailscale.com/</code> 註冊一個）。</li>
+  <li>打開 <code>https://tailscale.com/download</code>，下載 Windows 版並安裝。</li>
+  <li>安裝後點工作列右下角的 Tailscale 圖示，登入你的 Tailscale 帳號，等它顯示 <b>Connected</b>。</li>
+  <li>登入後打開命令提示字元（或系統管理員 PowerShell），輸入下面這一句，讓 Tailscale 在背景自己維持連線，按 Enter：
+  <pre><code>tailscale up --unattended=true</code></pre></li>
+  <li>記下你的 Tailscale IP：輸入下面這一句，按 Enter：
+  <pre><code>tailscale ip -4</code></pre>
+  畫面顯示的那組 <code>100.x.x.x</code> 就是你的 Tailscale IP。記下來，後面第 9 步會用到。</li>
+  <li><b>把兩台裝置的 Tailscale 金鑰設為永久：</b>Tailscale 裝置的金鑰預設 180 天過期，過期那天隧道會無聲無息斷掉。跟你的 Muse 說「幫我把 Tailscale 兩台裝置的金鑰改成永久」，Muse 會自己開瀏覽器到 Tailscale 管理後台（<code>https://login.tailscale.com/admin/machines</code>），把你的 Windows 電腦和 Muse 虛擬機兩台裝置的金鑰過期都關掉（<code>Disable key expiry</code>）。</li>
+</ol>
+<p><b>成功長這樣：</b>Tailscale 圖示顯示 Connected，<code>tailscale ip -4</code> 印出一組 <code>100.x.x.x</code> 的 IP，且兩台裝置（Windows 電腦＋Muse 虛擬機）在管理後台都已設為金鑰不過期（<code>Key expiry disabled</code>）。</p>
+<div class="warn"><b>失敗怎麼辦：</b>如果 Tailscale 顯示 Logged out（登出狀態），不用重裝，點圖示登入一次就好。如果已登入但 <code>tailscale ip -4</code> 沒有印出 IP，先檢查網路、確認 Tailscale 服務有在跑，等它顯示 Connected 再查一次。剛裝完找不到 <code>tailscale</code> 指令時，關掉視窗重開一個再試。還沒裝 Tailscale 的話，照上面第 2–3 步先裝好、登入，再回來做第 4–6 步。</div>
+
+<h3>第 3 步：建立虛擬環境並安裝 JupyterLab</h3>
+<p>在系統管理員身分的 PowerShell 裡，一句一句貼上、按 Enter（每一句跑完等它停下來再貼下一句；安裝 JupyterLab 第一次要幾分鐘）：</p>
+<pre><code>python -m venv C:\jupyter-env
+C:\jupyter-env\Scripts\python.exe -m pip install --quiet --upgrade pip
+C:\jupyter-env\Scripts\python.exe -m pip install --quiet jupyterlab
+C:\jupyter-env\Scripts\jupyter.exe --version</code></pre>
+<p>這一步是在 <code>C:\jupyter-env</code> 建一個獨立的虛擬環境，不動你原本的 Python。</p>
+<p><b>成功長這樣：</b>最後一句 <code>jupyter --version</code> 印出版本號，沒有報錯。</p>
+<div class="warn"><b>失敗怎麼辦：</b>如果第一句說找不到 <code>python</code>，回到第 1 步確認 Python 真的裝好、PATH 有勾；也可以把第一句的 <code>python</code> 換成 <code>py</code> 再試。如果 <code>pip install</code> 報錯，先檢查網路，再把那一句重跑一次。如果 <code>C:\jupyter-env</code> 已經存在但 <code>jupyter --version</code> 跑不起來，表示虛擬環境不完整：把 <code>C:\jupyter-env</code> 整個資料夾刪掉，從第一句重做。</div>
+
+<h3>第 4 步：設定 Jupyter 登入密碼</h3>
+<ol>
+  <li>在命令提示字元或 PowerShell 輸入下面這一句，按 Enter：
+  <pre><code>C:\jupyter-env\Scripts\jupyter.exe lab password</code></pre></li>
+  <li>它會請你輸入一組密碼（輸入時不會顯示字元），再輸入一次確認。請自行設定<b>至少 8 個字元</b>的密碼（<code>jupyter lab password</code> 本身不會擋短密碼，安全起見請務必設滿 8 個字元以上），請記好。</li>
+</ol>
+<p><b>成功長這樣：</b>兩次輸入一致後，會印出 <code>Wrote hashed password to ...</code> 且不報錯。密碼只存在你自己的電腦上，不會被印出來。</p>
+<div class="warn"><b>失敗怎麼辦：</b>如果設了少於 8 個字元的密碼，<code>jupyter lab password</code> 不會自動攔截，請重新跑這一句換成至少 8 個字元的密碼。如果兩次輸入不一致，重新跑這一句再輸一次。如果它說找不到 jupyter，回到第 3 步確認虛擬環境完整、<code>jupyter --version</code> 有反應。忘記密碼時不用重裝，只要重新跑這一句再設一次就好；設完之後，交給 Muse 的密碼檔也要重新交一次（見第 9 步）。</div>
+
+<h3>第 5 步：編譯 Tray（MuseBridgeTray.exe）</h3>
+<p>這一步要用到 .NET Framework 的 <code>csc.exe</code>（Windows 10 / 11 通常已內建 .NET Framework 4.x，內含 <code>csc.exe</code>，不需另裝 Visual Studio；若電腦上沒有，再補裝 .NET Framework 4.8 後回來）。</p>
+<ol>
+  <li>打開命令提示字元（或 PowerShell），切到 <code>musebridge</code> 資料夾：
+  <pre><code>cd C:\MuseForWindows\musebridge</code></pre></li>
+  <li>貼上下面這一整句編出 Tray 執行檔，按 Enter（<b>四個參照一定要用完整路徑</b>：只寫 <code>csc /target:winexe</code>、不加 <code>/reference</code> 是編不出來的）：
+  <pre><code>C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /out:MuseBridgeTray.exe /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Windows.Forms.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Drawing.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.Extensions.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Management.dll MuseBridgeTray.cs</code></pre></li>
+  <li>編完確認 <code>musebridge</code> 資料夾裡出現了 <code>MuseBridgeTray.exe</code>。</li>
+  <li>接下來要把 Tray 裝到固定位置。先以系統管理員身分開 PowerShell：按 <code>Win + X</code>，點「Windows PowerShell（系統管理員）」或「終端機（系統管理員）」；如果沒有這個選項，在開始功能表找到 PowerShell，按右鍵 →「以系統管理員身分執行」，跳出 UAC 詢問時點「是」。然後一句一句貼上、按 Enter：
+  <pre><code>New-Item -ItemType Directory -Force -Path C:\MuseBridge
+Copy-Item C:\MuseForWindows\musebridge\MuseBridgeTray.exe C:\MuseBridge\MuseBridgeTray.exe -Force</code></pre></li>
+  <li>最後，寫入 Tray 設定檔（<b>必做，不可跳過</b>）。開機、你還沒登入的時候，第 6 步的 Boot 排程會先把 Tray 叫起來；那時候是 S4U 環境，系統不一定會告訴 Tray 你的個人目錄在哪，Jupyter 就找不到密碼設定檔，結果是 Tray 在、Jupyter 在，但密碼登不進去。所以安裝當下就要把你的個人目錄寫死進設定檔——安裝時你是登入狀態，<code>$env:USERPROFILE</code> 一定是對的。在同一個系統管理員 PowerShell 貼上：
+  <pre><code>@{ UserProfile = $env:USERPROFILE } | ConvertTo-Json | Set-Content -Path C:\MuseBridge\MuseBridgeTray.settings.json -Encoding utf8
+Get-Content C:\MuseBridge\MuseBridgeTray.settings.json</code></pre>
+  第二句會印出檔案內容，應該是 <code>{"UserProfile": "C:\\Users\\&lt;你的帳號&gt;"}</code>（帳號換成你自己的）。<b>不要手打 JSON</b>，<code>ConvertTo-Json</code> 會自己處理反斜線跳脫，手打容易少一個 <code>\</code> 讓檔案壞掉。</li>
+</ol>
+<p><b>成功長這樣：</b>編譯沒有報錯，<code>C:\MuseBridge\MuseBridgeTray.exe</code> 存在，且設定檔 <code>C:\MuseBridge\MuseBridgeTray.settings.json</code> 存在、裡面的 <code>UserProfile</code> 是你的個人目錄。</p>
+<div class="warn"><b>失敗怎麼辦：</b>如果它說找不到 <code>csc.exe</code>，先確認 <code>C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe</code> 是否存在；若缺少 .NET Framework 4.x，請安裝 .NET Framework 4.8 Runtime（或在「開啟或關閉 Windows 功能」啟用 .NET Framework 4.8）再回來。如果編譯報錯說找不到某個參照（reference），檢查上面那一句裡四個 <code>/reference:</code> 後面是不是完整路徑、沒有被截斷或換行切開：整句要一次貼上，不要分段貼。如果複寫時說檔案被鎖住或拒絕存取，表示 Tray 正在執行中：先在工作列右下角對 Tray 圖示按右鍵 →「結束（停止 Jupyter）」，再重跑複寫那一句；如果說權限不足，確認 PowerShell 是以系統管理員身分開的。如果登入前啟動後 Jupyter 密碼登不進，先檢查設定檔還在不在、<code>UserProfile</code> 是不是你的個人目錄；不對或不見了，重跑上面寫設定檔那一句，寫完重開 Tray。</div>
+
+<h3>第 6 步：建立三個排程任務</h3>
+<p>在系統管理員身分的 PowerShell 裡做（做法見第 5 步第 4 點）。三個排程各做一件事：登入後 30 秒啟動 Tray、開機登入前就先把 Jupyter 叫起來、每分鐘檢查一次 Tray 心跳。<b>三個排程都要加 <code>-Settings</code></b>：沒有這一行，Windows 預設是「用電池時不啟動、拔掉插頭會停掉、長駐任務 72 小時後砍掉」——筆電用電池時 Tray 起不來，Boot 那個長駐任務每三天會被砍一次（看門狗會救回來，但跑到一半的東西救不回來）。<b>注意：時限要寫 <code>([TimeSpan]::Zero)</code>，寫 <code>(TimeSpan.Zero)</code> 會報錯</b>，不要漏掉方括號。照順序，一組一組貼上、按 Enter：</p>
+<p><b>（1）MuseBridge-Login：登入後 30 秒啟動 Tray</b></p>
+<pre><code>$action = New-ScheduledTaskAction -Execute C:\MuseBridge\MuseBridgeTray.exe
+$trigger = New-ScheduledTaskTrigger -AtLogOn
+$trigger.Delay = "PT30S"
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName "MuseBridge-Login" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force</code></pre>
+<p><b>（2）MuseBridge-Boot：開機、登入前 headless 啟動 Jupyter</b></p>
+<pre><code>$actionBoot = New-ScheduledTaskAction -Execute C:\MuseBridge\MuseBridgeTray.exe -Argument "--headless"
+$triggerBoot = New-ScheduledTaskTrigger -AtStartup
+$principalBoot = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Highest
+$settingsBoot = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName "MuseBridge-Boot" -Action $actionBoot -Trigger $triggerBoot -Principal $principalBoot -Settings $settingsBoot -Force</code></pre>
+<p><b>（3）MuseBridge-Watchdog：每分鐘檢查 Tray 心跳</b></p>
+<pre><code>schtasks.exe /create /tn MuseBridge-Watchdog /tr 'C:\MuseBridge\MuseBridgeTray.exe --watchdog' /sc minute /mo 1 /rl HIGHEST /f
+Set-ScheduledTask -TaskName "MuseBridge-Watchdog" -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero))</code></pre>
+<p>看門狗繼續用 <code>schtasks.exe</code> 建，因為它的 <code>/sc minute</code> 是唯一一句就能表達「每分鐘、永遠跑下去、沒有期限」的寫法；PowerShell 的重複觸發器要另外寫期限，寫法反而複雜。<code>schtasks.exe</code> 沒有改電池／時限的開關，所以建完再用 <code>Set-ScheduledTask</code> 補上同一組設定。</p>
+<p>建完用下面三句再查一次，確認三個排程真的存在：</p>
+<pre><code>schtasks.exe /query /tn MuseBridge-Login
+schtasks.exe /query /tn MuseBridge-Boot
+schtasks.exe /query /tn MuseBridge-Watchdog</code></pre>
+<p>再查一次三個排程的設定真的改過了（不是 Windows 預設值）：</p>
+<pre><code>Get-ScheduledTask -TaskName "MuseBridge-Login","MuseBridge-Boot","MuseBridge-Watchdog" | ForEach-Object { $_.TaskName + ": DisallowStartIfOnBatteries=" + $_.Settings.DisallowStartIfOnBatteries + " StopIfGoingOnBatteries=" + $_.Settings.StopIfGoingOnBatteries + " ExecutionTimeLimit=" + $_.Settings.ExecutionTimeLimit }</code></pre>
+<p><b>成功長這樣：</b>三句查詢每一句都列出對應的排程任務，沒有報「找不到」；設定檢查三行都要是 <code>DisallowStartIfOnBatteries=False StopIfGoingOnBatteries=False ExecutionTimeLimit=PT0S</code>。如果看到 <code>True</code> 或 <code>PT72H</code>，就是那一組的 <code>-Settings</code> 沒加上去。</p>
+<div class="warn"><b>失敗怎麼辦：</b>如果出現「拒絕存取」，表示這個 PowerShell 不是系統管理員身分：關掉它，照第 5 步第 4 點重新以系統管理員身分開一個再做。如果它說排程已經存在，那沒關係，上面指令裡的 <code>-Force</code>（或 <code>/f</code>）會把它覆寫成新的設定，繼續往下做、最後用三句查詢確認存在就好。如果設定檢查發現某個排程還是預設值，重跑那一組的指令（看門狗就重跑 <code>Set-ScheduledTask</code> 那一句），再查一次設定。注意檢查的是 <code>DisallowStartIfOnBatteries</code>（要是 <code>False</code>），不要查 <code>AllowStartIfOnBatteries</code>（那個屬性不存在，永遠印空白）。</div>
+
+<h3>第 7 步：建立三條防火牆規則</h3>
+<p>在系統管理員身分的 PowerShell 裡做（做法見第 5 步第 4 點）。三條規則只讓 port 8888 對 Tailscale 網段開放，區網和公開網路都擋下。先刪同名舊規則再建，照順序，一組一組貼上、按 Enter：</p>
+<p><b>（1）MuseBridge-Allow-Tailnet：放行 Tailnet</b></p>
+<pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Allow-Tailnet" -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName "MuseBridge-Allow-Tailnet" -Direction Inbound -LocalPort 8888 -Protocol TCP -RemoteAddress "100.64.0.0/10","127.0.0.1" -Action Allow</code></pre>
+<p><b>（2）MuseBridge-Block-LAN：擋下區網</b></p>
+<pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Block-LAN" -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName "MuseBridge-Block-LAN" -Direction Inbound -LocalPort 8888 -Protocol TCP -RemoteAddress "10.0.0.0/8","172.16.0.0/12","192.168.0.0/16" -Action Block</code></pre>
+<p><b>（3）MuseBridge-Block-Public：擋下公開網路</b></p>
+<pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Block-Public" -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName "MuseBridge-Block-Public" -Direction Inbound -LocalPort 8888 -Protocol TCP -RemoteAddress Any -Action Block -Profile Public</code></pre>
+<p>注意：Windows 防火牆裡 Block 優先於 Allow，所以 Block-Public 只套用在 Public 設定檔的介面上（Tailscale 網卡是 Private 設定檔，不會擋到 Tailnet），Block-LAN 只列私人區網網段（不含 <code>100.64.0.0/10</code> Tailnet 網段）。建完用下面這一句再查一次：</p>
+<pre><code>Get-NetFirewallRule -DisplayName "MuseBridge-*"</code></pre>
+<p><b>成功長這樣：</b>查詢列出三條規則：<code>MuseBridge-Allow-Tailnet</code>、<code>MuseBridge-Block-LAN</code>、<code>MuseBridge-Block-Public</code>。</p>
+<div class="warn"><b>失敗怎麼辦：</b>如果出現「拒絕存取」，表示這個 PowerShell 不是系統管理員身分：關掉它，照第 5 步第 4 點重新以系統管理員身分開一個再做。如果某一條建完查詢不到，停在這一步，把那一條重建一次，不要跳過：少一條規則，port 8888 就可能對外暴露。</div>
+
+<h3>第 8 步：建立桌面手動備援檔</h3>
+<p>在桌面新增一個文字檔，檔名叫 <code>啟動 MuseBridge.bat</code>（注意：副檔名是 <code>.bat</code>，不是 <code>.txt</code>。如果存完檔名變成 <code>啟動 MuseBridge.bat.txt</code>，請在檔案總管先打開「檢視 → 副檔名」顯示，再把多出來的 <code>.txt</code> 刪掉）。檔案內容照下面整段貼上，存檔時編碼選 UTF-8：</p>
+<pre><code>@echo off
+chcp 65001 &gt;nul
+setlocal
+title 啟動 MuseBridge（手動備援）
+echo ============================================
+echo  MuseBridge 手動備援啟動檔
+echo  平常不需要點這個：開機後 Tray 會自己啟動。
+echo  只有 Tray 圖示不見、又想手動啟動時才用它。
+echo ============================================
+echo.
+rem --- 1. 叫起 Tray（優先用排程任務，失敗才直接啟動 exe）---
+schtasks /run /tn "MuseBridge-Login" &gt;nul 2&gt;&amp;1
+if errorlevel 1 (
+    echo 排程任務啟動失敗，改直接啟動 Tray ...
+    powershell -NoProfile -Command "Start-Process 'C:\MuseBridge\MuseBridgeTray.exe' -Verb RunAs"
+) else (
+    echo 已叫起 Tray（MuseBridge-Login）。
+)
+echo.
+rem --- 2. 等 Tailscale 連線（只看 Self.Online）---
+echo 等待 Tailscale 連線中...
+set /a TS_TRIES=0
+:ts_wait
+powershell -NoProfile -Command "if ((&amp; 'C:\Program Files\Tailscale\tailscale.exe' status --json | ConvertFrom-Json).Self.Online -eq $true) { exit 0 } else { exit 1 }" &gt;nul 2&gt;&amp;1
+if not errorlevel 1 goto ts_ok
+set /a TS_TRIES+=1
+if %TS_TRIES% GEQ 20 (
+    echo [警告] 等了一段時間 Tailscale 仍未連線，請檢查網路或手動開啟 Tailscale。
+    goto jupyter_wait
+)
+timeout /t 3 /nobreak &gt;nul
+goto ts_wait
+:ts_ok
+echo Tailscale 已連線。
+echo.
+rem --- 3. 取得 Tailscale IPv4 並等 Jupyter 就緒（Jupyter 只綁 Tailscale IP，不綁 127.0.0.1）---
+:jupyter_wait
+set "TS_IP="
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$c = Get-Command tailscale -ErrorAction SilentlyContinue; $e = if ($c) { $c.Source } elseif (Test-Path 'C:\Program Files\Tailscale\tailscale.exe') { 'C:\Program Files\Tailscale\tailscale.exe' } else { $null }; if ($e) { $ip = &amp; $e ip -4 2&gt;$null | Select-Object -First 1; if ($ip) { $ip.Trim() } }" 2^&gt;nul`) do set "TS_IP=%%i"
+if "%TS_IP%"=="" set "TS_IP=127.0.0.1"
+echo 等待 Jupyter 就緒中（http://%TS_IP%:8888）...
+set /a J_TRIES=0
+:j_wait
+powershell -NoProfile -Command "try { if ((Invoke-WebRequest -Uri http://%TS_IP%:8888/login -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" &gt;nul 2&gt;&amp;1
+if not errorlevel 1 goto j_ok
+set /a J_TRIES+=1
+if %J_TRIES% GEQ 30 (
+    echo [警告] 等了一段時間 Jupyter 仍未就緒，請看右下角圖示狀態與紀錄：
+    echo   C:\MuseBridge\tray.log
+    pause
+    exit /b 1
+)
+timeout /t 3 /nobreak &gt;nul
+goto j_wait
+:j_ok
+echo Jupyter 已就緒。
+echo.
+rem --- 4. 開啟瀏覽器 ---
+echo 正在開啟 JupyterLab...
+start "" "http://%TS_IP%:8888/lab"
+echo 完成。此視窗可關閉。
+timeout /t 3 /nobreak &gt;nul
+endlocal</code></pre>
+<p>這個檔<b>只是備援</b>，平常不用點，也不會開機自啟。Tray 正常時，開機、登入後 Tray 會自己起來。</p>
+<p><b>成功長這樣：</b>桌面出現 <code>啟動 MuseBridge.bat</code>，副檔名是 <code>.bat</code>（圖示是齒輪或命令提示字元圖示，不是記事本圖示）。</p>
+<div class="warn"><b>失敗怎麼辦：</b>如果存完檔名多了 <code>.txt</code>，在檔案總管打開「檢視 → 副檔名」顯示，把檔名改成 <code>啟動 MuseBridge.bat</code>。如果雙擊它卻閃退或一直停在等 Tailscale／等 Jupyter，先看右下角 Tray 圖示顏色（見「日常使用」），再照第 10 步的檢查結果回頭修對應的步驟。</div>
+
+<h3>第 9 步：填好設定檔，把密碼和 Tailscale IP 交給你的 Muse</h3>
+<div class="danger"><b>密碼不要直接貼在對話裡。</b>請照下面編號走，不要跳步。</div>
+<ol>
+  <li><b>密碼是誰設的：</b>第 4 步你親手設的 Jupyter 密碼（輸入時不會顯示字元，要輸入兩次）。這組密碼只存在你自己的電腦上，不會被印出來，也不會寫進任何檔案。</li>
+  <li><b>你另外建一個密碼檔：</b>在自己的電腦上新建一個純文字檔，檔名叫 <code>jupyter-password.txt</code>，內容<b>只有那組密碼一行字</b>，不要多寫別的東西。這個檔是你自己建的。</li>
+  <li><b>用附件上傳給 Muse：</b>用 Muse 的檔案上傳功能，把 <code>jupyter-password.txt</code> 當附件傳給你自己的 Muse。<b>不要把密碼打字貼在對話框裡</b>，也不要截圖密碼。</li>
+  <li><b>Muse 收到後這樣存：</b>Muse 把這個檔案存在自己的工作區裡（例如與 <code>jupyter/config.json</code> 同一層的 <code>jupyter-password.txt</code>），並把它的完整路徑寫進 Muse 端 <code>jupyter/config.json</code> 的 <code>password_file</code> 欄位（同時在你的 Windows 電腦上也把 <code>C:\MuseForWindows\jupyter\config.example.json</code> 複製成 <code>jupyter\config.json</code>，填入真實 Tailscale IP 與電腦上的 <code>jupyter-password.txt</code> 路徑，供第 10 步 <code>check-all.ps1</code> 驗收；<code>ports</code> 維持 <code>[8888, 8889]</code>）。<code>config.json</code> 只寫路徑，不寫密碼本身。</li>
+  <li><b>Muse 之後怎麼用：</b>Muse 每次連線登入時，都去讀 <code>password_file</code> 指定的那個檔案（<code>jupyter/driver.py</code> 每次登入都重新讀檔，不另存密碼），<b>絕對不要把密碼貼回對話裡</b>，也不要寫進 repo、log 或任何要提交的檔案。</li>
+  <li><b>忘記密碼或要換密碼：</b>照安裝第 4 步再設一次新密碼（不用重做其他步驟），再照本節第 2–4 點重新建檔、上傳、更新 <code>config.json</code> 的路徑（若檔名或路徑沒變，路徑不用改）。</li>
+  <li><b>要刪除密碼檔：</b>在 Muse 的工作區裡把 <code>jupyter-password.txt</code> 刪掉，並把 <code>jupyter/config.json</code> 的 <code>password_file</code> 欄位清空或改成新的檔案路徑；同時也要在電腦上重設 Jupyter 密碼（見本節第 6 點／安裝第 4 步），舊密碼才真正失效——只刪檔案不換密碼，舊密碼還是能登入。</li>
+</ol>
+<p>交接完密碼檔後，告訴你的 Muse 這三件事：<b>Tailscale IP</b>（第 2 步記下的 <code>100.x.x.x</code>）、<b>port 是 8888</b>、<b>密碼已經用檔案交給它了</b>。請它幫你測試，例如：「讀一下我桌面的檔案清單給我看」。有讀到就表示通了。</p>
+<p><b>成功長這樣：</b><code>jupyter/config.json</code> 裡的 <code>host</code> 是你真正的 Tailscale IP（不是範例裡的佔位字），<code>password_file</code> 是真正的密碼檔路徑。</p>
+<div class="warn"><b>失敗怎麼辦：</b>如果 <code>host</code> 或 <code>password_file</code> 還是範例的佔位字，第 10 步的檢查會直接報錯停下來：先把這兩個欄位填成真正的值再跑第 10 步。</div>
+
+<h3>第 10 步：跑一次全部檢查（check-all）</h3>
+<ol>
+  <li>先把 Tray 叫起來：在 PowerShell 執行 <code>schtasks /run /tn "MuseBridge-Login"</code>（或雙擊桌面的「啟動 MuseBridge.bat」），等右下角圖示變成<b>綠色</b>。</li>
+  <li>在 PowerShell 切到 repo 資料夾，貼上這一句，按 Enter：
+  <pre><code>cd C:\MuseForWindows
+powershell -ExecutionPolicy Bypass -NoProfile -File .\scripts\check-all.ps1</code></pre></li>
+  <li>它會一段一段檢查：Tailscale、Jupyter 登入、Tray（程序、排程、防火牆、虛擬環境、看門狗狀態）、kernel 數量、agy CLI，每一段印 PASS、FAIL 或 SKIP，最後印出總結。</li>
+</ol>
+<p><b>成功長這樣：</b>每一段都是 PASS，總結也是 PASS，沒有任何 FAIL 或 SKIP。</p>
+<div class="warn"><b>失敗怎麼辦：</b>看是哪一段 FAIL，就回頭修對應的步驟，修好再重跑這一步：Tailscale FAIL 回第 2 步；Jupyter 登入 FAIL 回第 3、4、9 步（虛擬環境、密碼、設定檔）；Tray FAIL 回第 5、6、7 步（Tray、排程、防火牆）；Kernels FAIL 表示 kernel 超過上限（預設 10 個），照提示用 <code>jupyter/cleanup-kernels.py</code> 清理；agy CLI FAIL 表示電腦上找不到 <code>agy</code> 指令或 <code>agy --help</code> 失敗（若是之後派工時才說登入過期，在電腦上重新互動登入一次 agy 再重派）。有一段 FAIL 就不算完成，不要跳過。</div>
+
+<h2>日常使用 — 認 Tray 圖示</h2>
+<p>裝好之後，開機、登入，Tray 會自己把 Jupyter 啟動，不用你動手。看工作列右下角的圓形圖示就知道狀態：</p>
+<table>
+  <tr><th>圖示</th><th>意思</th><th>要做什麼</th></tr>
+  <tr><td><span class="dot dot-green"></span>綠色</td><td>Jupyter 運行中，Tailscale 已連線</td><td>正常，不用管</td></tr>
+  <tr><td><span class="dot dot-gold"></span>黃色</td><td>啟動中，或 Jupyter 在跑但 Tailscale 還沒連上</td><td>等一下；一直黃就檢查 Tailscale 有沒有 Connected</td></tr>
+  <tr><td><span class="dot dot-red"></span>紅色</td><td>需要注意：Jupyter 連續啟動失敗、port 8888 被佔用、無法取得 Tailscale 位址，或 24 小時內自動重啟失敗達上限</td><td>先右鍵 →「查看 Tray 紀錄」或「查看 Jupyter 紀錄」看原因；再右鍵 →「重新啟動 Jupyter」；還是不行就重開機</td></tr>
+  <tr><td><span class="dot dot-gray"></span>灰色</td><td>Jupyter 已停止（你按過「停止 Jupyter」；若按的是「結束」，圖示會整個消失）</td><td>灰色時右鍵 →「啟動 Jupyter」；若已按「結束」讓圖示消失，雙擊桌面的「啟動 MuseBridge.bat」或重開機讓它回來</td></tr>
+</table>
+<ul>
+  <li><b>開啟 JupyterLab：</b>點兩下圖示，或右鍵 →「開啟 JupyterLab」。</li>
+  <li><b>停止：</b>右鍵 →「結束（停止 Jupyter）」。注意：這只停 Jupyter，<b>不停 Tailscale</b>；Tailscale 還在連線，下次啟動不用重登。</li>
+  <li><b>暫時停一下再回來：</b>右鍵 →「停止 Jupyter」，要用的時候再按「啟動 Jupyter」。</li>
+  <li><b>Jupyter 當掉：</b>Tray 會在幾秒內自動重啟；連續失敗 3 次會等 10 分鐘再重試，不用你動手。</li>
+  <li><b>電腦關機、睡著或 Tailscale 斷線時</b>，Muse 都連不進來，開機、連回 Tailscale 就恢復；重開機後 Tray 會自動回來。</li>
+  <li><b>手動備援：</b>只有 Tray 圖示不見、又想手動啟動時，才雙擊桌面的「啟動 MuseBridge.bat」。它會把 Tray 叫起來、等 Tailscale 和 Jupyter 就緒、再開瀏覽器。平常不需要點它。</li>
+</ul>
+
+<h2>常見問題</h2>
+<h3>Muse 說連不到？</h3>
+<ul>
+  <li>先看右下角 Tray 圖示：綠色才表示在跑；灰色表示停了，右鍵啟動；黃色表示還在等 Tailscale。</li>
+  <li>確認 Tailscale 顯示 Connected，IP 沒有變（重開機後 IP 通常不變，但如果變了，要告訴 Muse 新的 IP）。</li>
+  <li>如果本來好好的、過了幾個月突然斷線，檢查 Tailscale 金鑰是不是滿 180 天過期了：請 Muse 到 Tailscale 管理後台（<code>https://login.tailscale.com/admin/machines</code>）確認 Windows 電腦與 Muse 虛擬機兩台裝置都已設為金鑰不過期（<code>Disable key expiry</code>）。</li>
+  <li>確認 Windows 防火牆那次有點「允許存取」。</li>
+  <li>看紀錄找原因：右鍵 →「查看 Tray 紀錄」或「查看 Jupyter 紀錄」。</li>
+</ul>
+<h3>Windows 防火牆跳出「允許存取」要點什麼？</h3>
+<p>第一次啟動 Jupyter 時，Windows 可能會跳出防火牆詢問。請只勾 <b>私人網路（Private）</b>，<b>不要勾公用網路（Public）</b>，再點「允許存取」。Jupyter 只需要給 Tailscale（私人網路）放行，勾了公用網路會把 port 8888 對外暴露，沒必要也不安全。第 7 步已經建好三條系統防火牆規則（只給 Tailscale 網段），通常不會再跳這個詢問。</p>
+<h3>Tailscale IP 變了怎麼辦？</h3>
+<p>重開機後 IP 通常不變，但如果變了（例如換了網路），Muse 用舊 IP 就連不上。恢復方法：先用第 2 步的方法（<code>tailscale ip -4</code>）查新的 IP，告訴你的 Muse 新的 IP；再請 Muse 把 <code>jupyter/config.json</code> 裡的 <code>host</code> 改成新的 IP，然後重跑一次第 10 步的 check-all 確認全通。</p>
+<h3>agy 說登入過期／憑證失效？</h3>
+<p>agy 的登入憑證是存在你電腦上的快取，過期後派工會失敗。恢復方法：在你的 Windows 電腦上重新互動登入一次 agy（打開 agy 完成一次登入），再請 Muse 重跑派工。注意：CLI 與 IDE 的對話是分開儲存的，登入留在 agy 裡面，Muse 不會替你登入。</p>
+<h3>網頁版 Gemini 說要重新登入？</h3>
+<p>網頁版 Gemini 的登入狀態留在雲端瀏覽器的設定檔裡，過期後派工前要先檢查：(1) 在雲端瀏覽器打開網頁版 Gemini，確認還登著你的 Google 帳號（沒登著就重新登入）；(2) 確認選擇器上的模型（Hydrogen／Neon）與思考程度（低／中／高）和這次要派的一致——新對話會重置，每次派工前都要再確認一次；(3) 確認完再派工，不要用過期的登入狀態硬派。</p>
+<h3>忘記 Jupyter 密碼？</h3>
+<p>重跑第 4 步再設一次即可，不用重裝；重設後記得把新密碼再用文字檔交給 Muse 一次。</p>
+<h3>port 8888 被佔用了？</h3>
+<p>通常是之前開的 Jupyter 還沒關。右鍵 →「重新啟動 Jupyter」；還是不行，看 Tray 紀錄寫的是哪個程式佔用，關掉它再重啟。</p>
+<h3>Python 找不到？</h3>
+<p>安裝 Python 時沒勾 Add to PATH。重裝 Python 並勾選，或重跑第 1 步前先在命令提示字元確認 <code>python --version</code> 有反應。</p>
+<h3>圖示一直是黃色？</h3>
+<p>Jupyter 在跑，但 Tailscale 沒連上。點 Tailscale 圖示確認是 Connected；若顯示需要登入，登入一次即可。Tray 每分鐘會自己重試。</p>
+<h3>要暫停看門狗做維護（不想讓它自動重啟）？</h3>
+<p>不要直接停用排程任務（會連遠端通道一起斷掉）。在 Tray 資料夾（<code>C:\MuseBridge</code>）裡建一個 <code>watchdog_pause_until.txt</code>，內容寫 ISO-8601 UTC 時間，<b>而且必須是從現在起 15 分鐘以內的時間</b>（超過 15 分鐘的寫法會被看門狗箝制為 15 分鐘並記入紀錄）。例如現在是 UTC 10:00，你想暫停 10 分鐘，就寫 <code>2026-12-11T10:10:00Z</code>；時間一到自動恢復，不用手動刪檔。</p>
+
+<h2>完整移除</h2>
+<ol>
+  <li>右鍵 Tray 圖示 →「結束（停止 Jupyter）」，關掉 Jupyter。</li>
+  <li>刪除排程任務：打開「工作排程器」，刪掉 <code>MuseBridge-Login</code>、<code>MuseBridge-Boot</code>、<code>MuseBridge-Watchdog</code>。</li>
+  <li>刪除防火牆規則：在系統管理員 PowerShell 裡跑下面三句：
+  <pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Allow-Tailnet" -ErrorAction SilentlyContinue
+Remove-NetFirewallRule -DisplayName "MuseBridge-Block-LAN" -ErrorAction SilentlyContinue
+Remove-NetFirewallRule -DisplayName "MuseBridge-Block-Public" -ErrorAction SilentlyContinue</code></pre></li>
+  <li>（選做，想連資料一起清空再刪）刪除資料夾：<code>C:\MuseBridge</code> 和 <code>C:\jupyter-env</code>，再刪掉桌面的「啟動 MuseBridge.bat」；若之後還想重裝，這些資料夾可以保留。</li>
+  <li>（可選）Tailscale 登出、解除安裝。</li>
+</ol>
+
+<div class="ok"><b>小提醒：</b>這份教學只幫你架好「你自己的 Muse 連你自己的電腦」這條路。不要把密碼或 Tailscale 存取權交給別人的 Muse，也不要幫別人裝在你不信任的電腦上。</div>
+
+<div class="footer">MuseBridge — 使用教學</div>
+
+</body>
+</html>

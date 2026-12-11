@@ -1,0 +1,5 @@
+name: "run-muse-local"
+title: "Run Muse Local"
+description: "Muse 在使用者本機 Windows 電腦工作的操作手冊：透過本地 Jupyter driver 連線、依任務長短選擇 kernel 或 WMI 執行、讀寫本機檔案與狀態檔，並維持 kernel 數量健康。"
+category: "Work and knowledge"
+include_in_prompt: true
