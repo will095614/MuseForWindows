@@ -15,7 +15,7 @@
 
 - 任務清單：要 agy 做的事，已逐項彙整。
 - 使用者當次是否已直接指定模型／檔位（已指定就不用再問）。
-- agy 已安裝在 Windows 電腦上，且已登入過一次（CLI 用快取憑證）。
+- agy 已安裝在 Windows 電腦上，且已登入過一次（CLI 用快取憑證）。安裝做法見 [docs/install-steps.md](install-steps.md) 前置條件：在 PowerShell 跑官方安裝指令 `irm https://antigravity.google/cli/install.ps1 | iex`（裝到 `%LOCALAPPDATA%\agy\bin`），重開 PowerShell 後用 `agy --version` 與 `agy models` 確認，第一次跑 `agy` 在瀏覽器用 Google 帳號登入一次。**沒裝 agy 就不要派工**：先請使用者照前置條件裝好，`agy --version` 有反應才派。
 - 本機 Jupyter 通道正常（派工走 WMI 起 PowerShell wrapper，經本機執行）。
 
 ## 步驟／規則／輸出
@@ -42,6 +42,24 @@
 5. **WMI 起 PowerShell wrapper**：經 WMI `Win32_Process Create` 起 PowerShell wrapper 執行 agy，wrapper 寫 EXIT 狀態檔回報。**派工一律用隱藏視窗（`-WindowStyle Hidden`）**：可見的 PowerShell 視窗若被使用者關掉，整個派工隨之中斷，log 也寫不出來。
 6. **讀 EXIT 檔驗收**：派工結束後讀 EXIT 狀態檔，確認成功或失敗。
 7. **回報證據**：回報時附上 PID／commit／bytes 等證據，不要只說「做好了」。
+
+### WMI wrapper 與 EXIT 檔規格
+
+wrapper 是個小 PowerShell 腳本，標準寫法如下（檔名例如 `_agy_wrapper.ps1`，放工作區路徑下；log 與 EXIT 檔也放同一個資料夾）：
+
+```powershell
+# _agy_wrapper.ps1：跑 agy -p，寫 log 與 EXIT 狀態檔
+$ErrorActionPreference = 'Continue'
+Set-Location <工作區路徑>
+& 'C:\Users\<使用者名稱>\AppData\Local\agy\bin\agy.exe' -p 'Read _prompt.md in <工作區路徑> and follow it exactly.' --model <模型 ID> *>&1 | Tee-Object -FilePath <工作區路徑>\agy.log -Encoding utf8
+"RC=$LASTEXITCODE" | Out-File -FilePath <工作區路徑>\EXIT-<任務>.txt -Encoding utf8
+Get-Date -Format 'yyyy-MM-ddTHH:mm:sszzz' | Out-File -FilePath <工作區路徑>\EXIT-<任務>.txt -Encoding utf8 -Append
+```
+
+- EXIT 檔名：`EXIT-<任務>.txt`（任務名自取，每次派工用不同名字，避免跟上次的混淆）。
+- EXIT 檔內容：第一行 `RC=<數字>`（0 是成功），第二行 ISO-8601 完成時間。驗收只認這個檔案，不要用 log 的最後一行猜。
+- 派工前先刪掉（或改名備份）同名的舊 EXIT 檔，否則驗收會把上次殘留的 `RC=0` 誤認成這次的結果。
+- 另一種寫法：如果不想另外寫 wrapper，可直接用 repo 內建的 `jupyter/wmi-run.ps1` 起 agy（它本身就是 WMI＋狀態檔的通用工具），驗收改讀它寫的 `wmi-task-status.json` 裡的 `exit_code`。兩種寫法只能選一種，不要混著驗。
 
 ### 已驗證的事實
 

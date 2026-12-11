@@ -42,19 +42,20 @@ Muse 連上之後，可以讀寫<b>整顆 C: 磁碟上的檔案</b>並執行程�
 <ul>
   <li>一台 Windows 10 / 11 電腦（要保持開機，Muse 才能連；<b>筆電闔上或進入睡眠時，Tailscale 隧道會斷，Muse 就連不進來</b>，喚醒後要等 Tailscale 顯示 Connected 再連）</li>
   <li>一個 <b>Tailscale</b> 帳號（免費版即可；還沒有帳號的話，先到 <code>https://login.tailscale.com/</code> 註冊一個免費帳號，再下載安裝）</li>
+  <li>一個 <b>Antigravity CLI（<code>agy</code>）</b>：第 10 步的驗收會檢查它，沒裝就過不了，開始之前先裝好。在 PowerShell 貼上官方安裝指令（裝到 <code>%LOCALAPPDATA%\agy\bin</code>）：<code>irm https://antigravity.google/cli/install.ps1 | iex</code>，裝完重開 PowerShell，用 <code>agy --version</code> 確認，再第一次跑 <code>agy</code> 在瀏覽器用 Google 帳號登入一次。</li>
   <li>你的 Muse（手機只能看說明，安裝一定要在這台 Windows 電腦前面做）</li>
   <li>你的 Windows 帳號要有系統管理員權限：第 6–7 步必須在系統管理員身分的 PowerShell 裡跑（第 3、5 步寫入 <code>C:\</code> 根目錄也建議用系統管理員身分，做法見各步說明）</li>
-  <li>大約 30 分鐘，其中幾分鐘是等下載和安裝跑完</li>
+  <li>大約 20–30 分鐘，其中幾分鐘是等下載和安裝跑完</li>
 </ul>
 
 <h2>第 0 步：把檔案放到電腦上</h2>
 <p>先把這個 repo 的檔案放到這台電腦上的一個固定資料夾裡，二選一：</p>
 <ul>
   <li><b>方法 A：下載 ZIP（不用會 git 也能裝）。</b>在電腦上打開這個 repo 的 GitHub 頁面，點綠色的 <code>&lt;&gt; Code</code> 按鈕 → <code>Download ZIP</code>，把 ZIP 存到桌面；在 ZIP 上按右鍵 →「解壓縮全部」，解到 <code>C:\MuseForWindows</code>（如果解壓後裡面多出一層 <code>MuseForWindows-main</code> 資料夾，把裡面的檔案與子資料夾全部移到 <code>C:\MuseForWindows</code> 根目錄）。</li>
-  <li><b>方法 B：git clone（會用 git 的人用這個）。</b>打開 PowerShell（按 <code>Win + X</code> 點「Windows PowerShell」或「終端機」，或按 <code>Win + R</code> 輸入 <code>powershell</code> 按 Enter），貼上這一句（把 <code>&lt;GitHub 帳號&gt;</code> 換成 repo 擁有者的帳號）：
-  <pre><code>git clone https://github.com/&lt;GitHub 帳號&gt;/MuseForWindows.git C:\MuseForWindows</code></pre></li>
+  <li><b>方法 B：git clone（會用 git 的人用這個）。</b>打開 PowerShell（按 <code>Win + X</code> 點「Windows PowerShell」或「終端機」，或按 <code>Win + R</code> 輸入 <code>powershell</code> 按 Enter），貼上這一句（如果你是從別人的 fork 裝，把 <code>will095614</code> 換成那個 fork 的帳號）：
+  <pre><code>git clone https://github.com/will095614/MuseForWindows.git C:\MuseForWindows</code></pre></li>
 </ul>
-<p>完成後確認 <code>C:\MuseForWindows\musebridge\MuseBridgeTray.cs</code> 這個檔案存在，才往下走。</p>
+<p>完成後確認 <code>C:\MuseForWindows\docs\install-steps.md</code> 這個檔案存在，才往下走。</p>
 
 <h2>詳細步驟：共 10 步，照順序做</h2>
 <div class="danger"><b>最重要的規則：某一步失敗就停在那一步。</b><br>
@@ -100,6 +101,9 @@ C:\jupyter-env\Scripts\jupyter.exe --version</code></pre>
   <li>在命令提示字元或 PowerShell 輸入下面這一句，按 Enter：
   <pre><code>C:\jupyter-env\Scripts\jupyter.exe lab password</code></pre></li>
   <li>它會請你輸入一組密碼（輸入時不會顯示字元），再輸入一次確認。請自行設定<b>至少 8 個字元</b>的密碼（<code>jupyter lab password</code> 本身不會擋短密碼，安全起見請務必設滿 8 個字元以上），請記好。</li>
+  <li>驗證雜湊真的寫進去了：貼上下面這一句，按 Enter：
+  <pre><code>C:\jupyter-env\Scripts\jupyter.exe --config-dir</code></pre>
+  它會印出 Jupyter 設定目錄（通常是 <code>C:\Users\&lt;你的使用者名稱&gt;\.jupyter</code>）。打開該目錄下的 <code>jupyter_server_config.json</code>，確認裡面有 <code>IdentityProvider</code> → <code>hashed_password</code>，值以 <code>argon2:</code> 或 <code>sha1:</code> 開頭。<b>雜湊出現在這個檔案裡才算設好</b>，只跑完指令不算。版本對照（寫錯檔案的話 Jupyter 讀不到密碼，登入會一直失敗）：jupyter_server 2 以上寫在 <code>jupyter_server_config.json</code> 的 <code>IdentityProvider.hashed_password</code>；1.x 寫在同一個檔案的 <code>ServerApp.password</code>；沒裝 jupyter_server（舊式 notebook）寫在 <code>jupyter_notebook_config.json</code> 的 <code>NotebookApp.password</code>。查版本：<code>C:\jupyter-env\Scripts\python.exe -c "import jupyter_server; print(jupyter_server.__version__)"</code>。</li>
 </ol>
 <p><b>成功長這樣：</b>兩次輸入一致後，會印出 <code>Wrote hashed password to ...</code> 且不報錯。密碼只存在你自己的電腦上，不會被印出來。</p>
 <div class="warn"><b>失敗怎麼辦：</b>如果設了少於 8 個字元的密碼，<code>jupyter lab password</code> 不會自動攔截，請重新跑這一句換成至少 8 個字元的密碼。如果兩次輸入不一致，重新跑這一句再輸一次。如果它說找不到 jupyter，回到第 3 步確認虛擬環境完整、<code>jupyter --version</code> 有反應。忘記密碼時不用重裝，只要重新跑這一句再設一次就好；設完之後，交給 Muse 的密碼檔也要重新交一次（見第 9 步）。</div>
@@ -168,7 +172,7 @@ New-NetFirewallRule -DisplayName "MuseBridge-Block-Public" -Direction Inbound -L
 <div class="warn"><b>失敗怎麼辦：</b>如果出現「拒絕存取」，表示這個 PowerShell 不是系統管理員身分：關掉它，照第 5 步第 4 點重新以系統管理員身分開一個再做。如果某一條建完查詢不到，停在這一步，把那一條重建一次，不要跳過：少一條規則，port 8888 就可能對外暴露。</div>
 
 <h3>第 8 步：建立桌面手動備援檔</h3>
-<p>在桌面新增一個文字檔，檔名叫 <code>啟動 MuseBridge.bat</code>（注意：副檔名是 <code>.bat</code>，不是 <code>.txt</code>。如果存完檔名變成 <code>啟動 MuseBridge.bat.txt</code>，請在檔案總管先打開「檢視 → 副檔名」顯示，再把多出來的 <code>.txt</code> 刪掉）。檔案內容照下面整段貼上，存檔時編碼選 UTF-8：</p>
+<p>在桌面新增一個文字檔，檔名叫 <code>啟動 MuseBridge.bat</code>（注意：副檔名是 <code>.bat</code>，不是 <code>.txt</code>。如果存完檔名變成 <code>啟動 MuseBridge.bat.txt</code>，請在檔案總管先打開「檢視 → 副檔名」顯示，再把多出來的 <code>.txt</code> 刪掉）。檔案內容照下面整段貼上，存檔時編碼選「UTF-8（無 BOM）」，換行用 CRLF：<b>不要存成含 BOM 的 UTF-8</b>，Windows 記事本的 UTF-8 預設含 BOM，含 BOM 時 <code>cmd.exe</code> 會在第一行 <code>@echo off</code> 報錯；如果記事本沒有無 BOM 的選項，改用 VS Code／Notepad++ 存檔（選 UTF-8 無 BOM），或請 Muse 幫你寫檔。</p>
 <pre><code>@echo off
 chcp 65001 &gt;nul
 setlocal
@@ -188,11 +192,11 @@ if errorlevel 1 (
     echo 已叫起 Tray（MuseBridge-Login）。
 )
 echo.
-rem --- 2. 等 Tailscale 連線（只看 Self.Online）---
+rem --- 2. 等 Tailscale 連線（只看 Self.Online；找 tailscale 時先查 PATH，找不到才用預設安裝路徑）---
 echo 等待 Tailscale 連線中...
 set /a TS_TRIES=0
 :ts_wait
-powershell -NoProfile -Command "if ((&amp; 'C:\Program Files\Tailscale\tailscale.exe' status --json | ConvertFrom-Json).Self.Online -eq $true) { exit 0 } else { exit 1 }" &gt;nul 2&gt;&amp;1
+powershell -NoProfile -Command "$c = Get-Command tailscale -ErrorAction SilentlyContinue; $e = if ($c) { $c.Source } elseif (Test-Path 'C:\Program Files\Tailscale\tailscale.exe') { 'C:\Program Files\Tailscale\tailscale.exe' }; if ($e -and ((&amp; $e status --json | ConvertFrom-Json).Self.Online -eq $true)) { exit 0 } else { exit 1 }" &gt;nul 2&gt;&amp;1
 if not errorlevel 1 goto ts_ok
 set /a TS_TRIES+=1
 if %TS_TRIES% GEQ 20 (
@@ -208,7 +212,12 @@ rem --- 3. 取得 Tailscale IPv4 並等 Jupyter 就緒（Jupyter 只綁 Tailscal
 :jupyter_wait
 set "TS_IP="
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$c = Get-Command tailscale -ErrorAction SilentlyContinue; $e = if ($c) { $c.Source } elseif (Test-Path 'C:\Program Files\Tailscale\tailscale.exe') { 'C:\Program Files\Tailscale\tailscale.exe' } else { $null }; if ($e) { $ip = &amp; $e ip -4 2&gt;$null | Select-Object -First 1; if ($ip) { $ip.Trim() } }" 2^&gt;nul`) do set "TS_IP=%%i"
-if "%TS_IP%"=="" set "TS_IP=127.0.0.1"
+if "%TS_IP%"=="" (
+    echo [錯誤] 拿不到 Tailscale IP：Tailscale 可能還沒連上，或剛才第 2 步就沒等到它。
+    echo 請先確認 Tailscale 顯示 Connected，再重跑這個檔案。Jupyter 只綁 Tailscale IP，不綁 127.0.0.1，退回 127.0.0.1 是等不到東西的。
+    pause
+    exit /b 1
+)
 echo 等待 Jupyter 就緒中（http://%TS_IP%:8888）...
 set /a J_TRIES=0
 :j_wait
@@ -234,7 +243,7 @@ timeout /t 3 /nobreak &gt;nul
 endlocal</code></pre>
 <p>這個檔<b>只是備援</b>，平常不用點，也不會開機自啟。Tray 正常時，開機、登入後 Tray 會自己起來。</p>
 <p><b>成功長這樣：</b>桌面出現 <code>啟動 MuseBridge.bat</code>，副檔名是 <code>.bat</code>（圖示是齒輪或命令提示字元圖示，不是記事本圖示）。</p>
-<div class="warn"><b>失敗怎麼辦：</b>如果存完檔名多了 <code>.txt</code>，在檔案總管打開「檢視 → 副檔名」顯示，把檔名改成 <code>啟動 MuseBridge.bat</code>。如果雙擊它卻閃退或一直停在等 Tailscale／等 Jupyter，先看右下角 Tray 圖示顏色（見「日常使用」），再照第 10 步的檢查結果回頭修對應的步驟。</div>
+<div class="warn"><b>失敗怎麼辦：</b>如果存完檔名多了 <code>.txt</code>，在檔案總管打開「檢視 → 副檔名」顯示，把檔名改成 <code>啟動 MuseBridge.bat</code>。如果雙擊它卻閃退或一直停在等 Tailscale／等 Jupyter，先看右下角 Tray 圖示顏色（見「日常使用」），再照第 10 步的檢查結果回頭修對應的步驟。如果第一行就報錯（<code>@echo off</code> 附近），是檔案含 BOM：重新存成 UTF-8（無 BOM）再試。如果它說「拿不到 Tailscale IP」就停住了，是 Tailscale 還沒連上：先確認 Tailscale 顯示 Connected 再重跑，不要把 IP 改成 <code>127.0.0.1</code>，Jupyter 不綁那個位址。</div>
 
 <h3>第 9 步：填好設定檔，把密碼和 Tailscale IP 交給你的 Muse</h3>
 <div class="danger"><b>密碼不要直接貼在對話裡。</b>請照下面編號走，不要跳步。</div>
@@ -242,7 +251,15 @@ endlocal</code></pre>
   <li><b>密碼是誰設的：</b>第 4 步你親手設的 Jupyter 密碼（輸入時不會顯示字元，要輸入兩次）。這組密碼只存在你自己的電腦上，不會被印出來，也不會寫進任何檔案。</li>
   <li><b>你另外建一個密碼檔：</b>在自己的電腦上新建一個純文字檔，檔名叫 <code>jupyter-password.txt</code>，內容<b>只有那組密碼一行字</b>，不要多寫別的東西。這個檔是你自己建的。</li>
   <li><b>用附件上傳給 Muse：</b>用 Muse 的檔案上傳功能，把 <code>jupyter-password.txt</code> 當附件傳給你自己的 Muse。<b>不要把密碼打字貼在對話框裡</b>，也不要截圖密碼。</li>
-  <li><b>Muse 收到後這樣存：</b>Muse 把這個檔案存在自己的工作區裡（例如與 <code>jupyter/config.json</code> 同一層的 <code>jupyter-password.txt</code>），並把它的完整路徑寫進 Muse 端 <code>jupyter/config.json</code> 的 <code>password_file</code> 欄位（同時在你的 Windows 電腦上也把 <code>C:\MuseForWindows\jupyter\config.example.json</code> 複製成 <code>jupyter\config.json</code>，填入真實 Tailscale IP 與電腦上的 <code>jupyter-password.txt</code> 路徑，供第 10 步 <code>check-all.ps1</code> 驗收；<code>ports</code> 維持 <code>[8888, 8889]</code>）。<code>config.json</code> 只寫路徑，不寫密碼本身。</li>
+  <li><b>Muse 收到後這樣存：</b>Muse 把這個檔案存在自己的工作區裡（例如與 <code>jupyter/config.json</code> 同一層的 <code>jupyter-password.txt</code>），並把它的完整路徑寫進 Muse 端 <code>jupyter/config.json</code> 的 <code>password_file</code> 欄位。<b>同時，在你的 Windows 電腦上也要建一份 <code>config.json</code></b>（供第 10 步 <code>check-all.ps1</code> 驗收本機登入；沒建這份，第 10 步會直接報 <code>Config not found</code>）：在 repo 根目錄的 PowerShell 貼上：
+  <pre><code>Copy-Item jupyter\config.example.json jupyter\config.json</code></pre>
+  再用文字編輯器打開 <code>jupyter\config.json</code>，填成下面這樣（<code>host</code> 是第 2 步記下的 Tailscale IP，<code>password_file</code> 是<b>電腦上</b>的 <code>jupyter-password.txt</code> 路徑；<code>ports</code> 維持 <code>[8888, 8889]</code>）：
+  <pre><code>{
+  "host": "100.x.x.x",
+  "password_file": "C:\\MuseBridge\\jupyter-password.txt",
+  "ports": [8888, 8889]
+}</code></pre>
+  <code>config.json</code> 只寫路徑，不寫密碼本身。電腦上的密碼檔要放在只有你能看到的地方（例如 <code>C:\MuseBridge\</code>，不要放桌面、不要放 OneDrive／Dropbox 這類會同步的資料夾）；第 10 步驗收通過之前不要刪它，之後再跑 <code>check-all.ps1</code> 會需要它。</li>
   <li><b>Muse 之後怎麼用：</b>Muse 每次連線登入時，都去讀 <code>password_file</code> 指定的那個檔案（<code>jupyter/driver.py</code> 每次登入都重新讀檔，不另存密碼），<b>絕對不要把密碼貼回對話裡</b>，也不要寫進 repo、log 或任何要提交的檔案。</li>
   <li><b>忘記密碼或要換密碼：</b>照安裝第 4 步再設一次新密碼（不用重做其他步驟），再照本節第 2–4 點重新建檔、上傳、更新 <code>config.json</code> 的路徑（若檔名或路徑沒變，路徑不用改）。</li>
   <li><b>要刪除密碼檔：</b>在 Muse 的工作區裡把 <code>jupyter-password.txt</code> 刪掉，並把 <code>jupyter/config.json</code> 的 <code>password_file</code> 欄位清空或改成新的檔案路徑；同時也要在電腦上重設 Jupyter 密碼（見本節第 6 點／安裝第 4 步），舊密碼才真正失效——只刪檔案不換密碼，舊密碼還是能登入。</li>
@@ -260,7 +277,7 @@ powershell -ExecutionPolicy Bypass -NoProfile -File .\scripts\check-all.ps1</cod
   <li>它會一段一段檢查：Tailscale、Jupyter 登入、Tray（程序、排程、防火牆、虛擬環境、看門狗狀態）、kernel 數量、agy CLI，每一段印 PASS、FAIL 或 SKIP，最後印出總結。</li>
 </ol>
 <p><b>成功長這樣：</b>每一段都是 PASS，總結也是 PASS，沒有任何 FAIL 或 SKIP。</p>
-<div class="warn"><b>失敗怎麼辦：</b>看是哪一段 FAIL，就回頭修對應的步驟，修好再重跑這一步：Tailscale FAIL 回第 2 步；Jupyter 登入 FAIL 回第 3、4、9 步（虛擬環境、密碼、設定檔）；Tray FAIL 回第 5、6、7 步（Tray、排程、防火牆）；Kernels FAIL 表示 kernel 超過上限（預設 10 個），照提示用 <code>jupyter/cleanup-kernels.py</code> 清理；agy CLI FAIL 表示電腦上找不到 <code>agy</code> 指令或 <code>agy --help</code> 失敗（若是之後派工時才說登入過期，在電腦上重新互動登入一次 agy 再重派）。有一段 FAIL 就不算完成，不要跳過。</div>
+<div class="warn"><b>失敗怎麼辦：</b>看是哪一段 FAIL，就回頭修對應的步驟，修好再重跑這一步：Tailscale FAIL 回第 2 步；Jupyter 登入 FAIL 回第 3、4、9 步（虛擬環境、密碼、設定檔）；Tray FAIL 回第 5、6、7 步（Tray、排程、防火牆）；Kernels FAIL 表示 kernel 超過上限（預設 10 個），照提示用 <code>jupyter/cleanup-kernels.py</code> 清理（若電腦上只有 <code>py</code> 能用，把 <code>python</code> 換成 <code>py</code>）；agy CLI FAIL 表示電腦上找不到 <code>agy</code> 指令或 <code>agy --help</code> 失敗——還沒裝的話，先照「開始之前」準備清單裝好（<code>irm https://antigravity.google/cli/install.ps1 | iex</code>，再跑 <code>agy --version</code> 確認）；若是之後派工時才說登入過期，在電腦上重新互動登入一次 agy 再重派。有一段 FAIL 就不算完成，不要跳過。</div>
 
 <h2>日常使用 — 認 Tray 圖示</h2>
 <p>裝好之後，開機、登入，Tray 會自己把 Jupyter 啟動，不用你動手。看工作列右下角的圓形圖示就知道狀態：</p>
@@ -309,9 +326,14 @@ powershell -ExecutionPolicy Bypass -NoProfile -File .\scripts\check-all.ps1</cod
 <p>不要直接停用排程任務（會連遠端通道一起斷掉）。在 Tray 資料夾（<code>C:\MuseBridge</code>）裡建一個 <code>watchdog_pause_until.txt</code>，內容寫 ISO-8601 UTC 時間，<b>而且必須是從現在起 15 分鐘以內的時間</b>（超過 15 分鐘的寫法會被看門狗箝制為 15 分鐘並記入紀錄）。例如現在是 UTC 10:00，你想暫停 10 分鐘，就寫 <code>2026-12-11T10:10:00Z</code>；時間一到自動恢復，不用手動刪檔。</p>
 
 <h2>完整移除</h2>
+<p>全部都要用系統管理員 PowerShell。先刪三個排程，再停 Tray、刪防火牆規則。<b>順序不能反過來</b>：先停 Tray 的話，看門狗會在 1 分鐘內把它拉回來。</p>
 <ol>
-  <li>右鍵 Tray 圖示 →「結束（停止 Jupyter）」，關掉 Jupyter。</li>
-  <li>刪除排程任務：打開「工作排程器」，刪掉 <code>MuseBridge-Login</code>、<code>MuseBridge-Boot</code>、<code>MuseBridge-Watchdog</code>。</li>
+  <li>刪除排程任務（在系統管理員 PowerShell 裡跑下面三句）：
+  <pre><code>schtasks /delete /tn "MuseBridge-Login" /f
+schtasks /delete /tn "MuseBridge-Boot" /f
+schtasks /delete /tn "MuseBridge-Watchdog" /f</code></pre></li>
+  <li>再停掉正在跑的 Tray（或右鍵 Tray 圖示 →「結束（停止 Jupyter）」）：
+  <pre><code>Get-Process -Name "MuseBridgeTray" -ErrorAction SilentlyContinue | Stop-Process -Force</code></pre></li>
   <li>刪除防火牆規則：在系統管理員 PowerShell 裡跑下面三句：
   <pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Allow-Tailnet" -ErrorAction SilentlyContinue
 Remove-NetFirewallRule -DisplayName "MuseBridge-Block-LAN" -ErrorAction SilentlyContinue

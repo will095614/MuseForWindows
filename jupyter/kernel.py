@@ -160,6 +160,11 @@ class JupyterKernel:
                         "kernel %s died while waiting for output of "
                         "execute_request %s" % (self.kernel_id, msg_id)
                     )
+                # The kernel is alive but the socket is closed (or
+                # erroring): pause before retrying, or this loop spins
+                # at 100% CPU hammering GET /api/kernels/<id> until
+                # the 300 s deadline.
+                time.sleep(0.5)
                 continue
             mt = msg.get("msg_type")
             content = msg.get("content", {})
@@ -170,7 +175,7 @@ class JupyterKernel:
             elif mt == "error":
                 err.append("\n".join(content.get("traceback", [])))
             elif mt == "status" and content.get("execution_state") == "idle":
-                if msg.get("parent_header", {}).get("msg_id") == msg_id:
+                if (msg.get("parent_header") or {}).get("msg_id") == msg_id:
                     idle = True
         if not idle and not self._kernel_alive():
             raise KernelDiedError(

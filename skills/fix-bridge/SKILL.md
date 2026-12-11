@@ -47,8 +47,8 @@
 
 使用者說「在另一台電腦上裝一套／重裝 Tray」時走這裡。安裝就是照 `docs/install-steps.md` 一步步做；每台電腦的密碼與 Tailscale IP 各自獨立，電腦之間不共用。
 
-0. **先確認到電腦端且檔案就位**：開始前先問使用者「你現在是在 Windows 電腦前面嗎？」——手機只能看說明、不能安裝，不在電腦前就停下來等他到電腦前再開始；同時確認 repo 檔案已放在 `C:\MuseForWindows`（見 README 第 0 步）。
-1. 照 `docs/install-steps.md` 依序做第 1 步到第 10 步：裝 Python → 裝 Tailscale 並把兩台裝置（Windows 電腦＋Muse 虛擬機）Tailscale 金鑰設為永久（若缺少 Python 或 Tailscale，先停下來引導使用者手動安裝，裝完再繼續）→ 建 venv（`C:\jupyter-env`）＋裝 JupyterLab → 設 Jupyter 密碼 → 編譯 Tray 並放到 `C:\MuseBridge`、寫入 `MuseBridgeTray.settings.json`（安裝當下的個人目錄寫死，必做）→ 建三個排程（`MuseBridge-Login` 登入後 30 秒／`MuseBridge-Boot` S4U 登入前 headless／`MuseBridge-Watchdog` 每分鐘看門狗，三個都加 `-Settings`）→ 建三條系統防火牆規則（`MuseBridge-Allow-Tailnet`／`MuseBridge-Block-LAN`／`MuseBridge-Block-Public`）→ 建桌面 bat（只作手動備援，不放 Startup）→ 填 `jupyter/config.json` → 跑 `scripts/check-all` 驗收。第 6、7 步必須用系統管理員權限（第 3、5 步寫入 `C:\` 根目錄亦建議用系統管理員權限）。
+0. **先確認到電腦端且檔案就位**：開始前先問使用者「你現在是在 Windows 電腦前面嗎？」——手機只能看說明、不能安裝，不在電腦前就停下來等他到電腦前再開始；同時確認 repo 檔案已放在電腦上（預設 `C:\MuseForWindows`，若使用者解壓到別的路徑就用那個路徑；見 README 第 0 步）。
+1. 照 `docs/install-steps.md` 依序做第 1 步到第 10 步：先確認 Antigravity CLI（`agy`）已裝好（`agy --version` 有反應；沒裝就先照前置條件裝好，否則第 10 步驗收一定失敗）→ 裝 Python → 裝 Tailscale 並把兩台裝置（Windows 電腦＋Muse 虛擬機）Tailscale 金鑰設為永久（若缺少 Python 或 Tailscale，先停下來引導使用者手動安裝，裝完再繼續）→ 建 venv（`C:\jupyter-env`）＋裝 JupyterLab → 設 Jupyter 密碼 → 編譯 Tray 並放到 `C:\MuseBridge`、寫入 `MuseBridgeTray.settings.json`（安裝當下的個人目錄寫死，必做）→ 建三個排程（`MuseBridge-Login` 登入後 30 秒／`MuseBridge-Boot` S4U 登入前 headless／`MuseBridge-Watchdog` 每分鐘看門狗，三個都加 `-Settings`）→ 建三條系統防火牆規則（`MuseBridge-Allow-Tailnet`／`MuseBridge-Block-LAN`／`MuseBridge-Block-Public`）→ 建桌面 bat（只作手動備援，不放 Startup）→ 填 `jupyter/config.json` → 跑 `scripts/check-all` 驗收。第 6、7 步必須用系統管理員權限（第 3、5 步寫入 `C:\` 根目錄亦建議用系統管理員權限）。
 2. 該電腦的本地 Jupyter 密碼走文字檔交接（檔名 `jupyter-password.txt`、用附件上傳給 Muse，絕對不要貼在對話文字裡；Muse 存在自己工作區並把路徑寫進 `jupyter/config.json` 的 `password_file` 欄位），交由該電腦的 Muse 使用。
 3. 已裝舊版的人升級時，先刪舊的 Startup 捷徑（開機跑黑窗 bat）再建排程（照 `docs/install-steps.md` 第 6 步）。
 

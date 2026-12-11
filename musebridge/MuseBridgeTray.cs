@@ -1140,8 +1140,13 @@ namespace MuseBridgeTray
         }
 
         // Unauthenticated GET probe of one Jupyter endpoint on the Tailscale
-        // bind address (127.0.0.1 only as a last resort when no bind address
-        // is known). True when the response looks like a Jupyter server:
+        // bind address. Returns false when no bind address is known
+        // (Tailscale down): probing 127.0.0.1 instead would be a false
+        // negative, because Jupyter never binds localhost, and a false
+        // negative here is what used to kill a healthy Jupyter. Callers
+        // that need to tell "cannot probe" from "probed and unhealthy"
+        // must check GetBindIp() themselves before calling this.
+        // True when the response looks like a Jupyter server:
         // HTTP 200 with a Tornado Server header, or a body containing
         // _xsrf / Jupyter (login page) or started / kernels (api/status).
         static bool ProbeHttp(string path)
@@ -1149,7 +1154,7 @@ namespace MuseBridgeTray
             try
             {
                 string host = GetBindIp();
-                if (string.IsNullOrEmpty(host)) host = "127.0.0.1";
+                if (string.IsNullOrEmpty(host)) return false;
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(
                     "http://" + host + ":" + Port + path);
                 req.Timeout = 4000;
@@ -1193,10 +1198,13 @@ namespace MuseBridgeTray
             return ProbeHttp("/login");
         }
 
-        // Is the process listening on our port really OUR Jupyter? Try the
+        // Is the process listening on our port really a Jupyter? Try the
         // unauthenticated /api/status endpoint first, then the /login page.
-        // A foreign process (another web server, another Jupyter on a
-        // different account) fails both probes and must NOT be adopted.
+        // This only proves the listener answers like Jupyter; it cannot
+        // tell whose Jupyter it is (same user or another account), so a
+        // Jupyter from another account that answers both probes is still
+        // adopted. A non-Jupyter process fails both probes and must NOT
+        // be adopted.
         public static bool IsOurJupyter()
         {
             if (ProbeHttp("/api/status")) return true;
@@ -1458,6 +1466,15 @@ namespace MuseBridgeTray
                             conflictPid = -1;
                             if (runningSinceSec < 0) runningSinceSec = Core.NowSec();
                             if (Core.NowSec() - runningSinceSec > 300) crashCount = 0;
+                        }
+                        else if (string.IsNullOrEmpty(Core.GetBindIp()))
+                        {
+                            // No bind IP (Tailscale down): the probe
+                            // could not run, so this is not a real
+                            // failure. Do not count it toward the
+                            // unhealthy streak, or a healthy Jupyter
+                            // would be killed after three such skips.
+                            Core.Log(LogFile, "No Tailscale bind IP; skipping health probe this cycle");
                         }
                         else
                         {
@@ -1847,6 +1864,7 @@ namespace MuseBridgeTray
                 crashCount = 0;
                 autoStartBlocked = false;
                 bindFailed = false;
+                portConflict = false;
                 Core.ClearFailureBudget();
                 toggleItem.Text = "停止 Jupyter";
                 Thread t = new Thread(StartSequence);
@@ -1860,6 +1878,7 @@ namespace MuseBridgeTray
             crashCount = 0;
             autoStartBlocked = false;
             bindFailed = false;
+            portConflict = false;
             Core.ClearFailureBudget();
             starting = true;
             toggleItem.Text = "停止 Jupyter";
@@ -1886,6 +1905,12 @@ namespace MuseBridgeTray
                 uiMarshaler.BeginInvoke(new Action(delegate
                 {
                     tray.Visible = false;
+                    // Release the tray icon and its menu explicitly;
+                    // Application.Exit alone leaves them undisposed.
+                    // (The static color icons are shared and are
+                    // intentionally not disposed here.)
+                    try { if (tray.ContextMenuStrip != null) tray.ContextMenuStrip.Dispose(); } catch { }
+                    try { tray.Dispose(); } catch { }
                     Application.Exit();
                 }));
             });
@@ -1897,8 +1922,16 @@ namespace MuseBridgeTray
             try
             {
                 // Jupyter binds to the Tailscale address, not localhost.
+                // With no bind IP (Tailscale down), opening 127.0.0.1
+                // would only show a dead page: tell the user instead.
                 string host = Core.GetBindIp();
-                if (string.IsNullOrEmpty(host)) host = "127.0.0.1";
+                if (string.IsNullOrEmpty(host))
+                {
+                    tray.BalloonTipTitle = "MuseBridge";
+                    tray.BalloonTipText = "Tailscale 還沒連上，拿不到位址，無法開啟 JupyterLab。";
+                    tray.ShowBalloonTip(5000);
+                    return;
+                }
                 Process.Start("http://" + host + ":" + Core.Port);
             }
             catch { }
@@ -1946,6 +1979,15 @@ namespace MuseBridgeTray
                             monPortConflict = false;
                             lastConflictPid = -1;
                             uiMarshaler.BeginInvoke(new Action(delegate { OnHealthOk(); }));
+                            nextHealth = now + 15;
+                        }
+                        else if (string.IsNullOrEmpty(Core.GetBindIp()))
+                        {
+                            // No bind IP (Tailscale down): the probe
+                            // could not run. Skip this cycle without
+                            // touching the streak; nextHealth still
+                            // advances so the monitor does not spin.
+                            Core.Log(LogFile, "No Tailscale bind IP; skipping health probe this cycle");
                             nextHealth = now + 15;
                         }
                         else

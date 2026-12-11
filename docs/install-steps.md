@@ -14,6 +14,21 @@
 - 一台 Windows 電腦，你是這台電腦的系統管理員（能按右鍵「以系統管理員身分執行」，UAC 詢問按「是」）。
 - 已經把本專案的檔案放到電腦上（repo 資料夾，裡面有 `musebridge/`、`jupyter/`、`scripts/`）。
 - 一個 PowerShell 視窗。**第 6、7 步必須用系統管理員 PowerShell**（按 `Win + X` →「Windows PowerShell（系統管理員）」或「終端機（系統管理員）」；沒有這個選項時，在開始功能表搜尋 PowerShell → 按右鍵 →「以系統管理員身分執行」）；第 3、5 步需寫入 `C:\` 根目錄，也建議用系統管理員 PowerShell（全程用系統管理員 PowerShell 最省事）。
+- **Antigravity CLI（`agy`）**：第 10 步的驗收會檢查它，沒裝就過不了，開始之前先裝好（不用等到第 10 步才發現）。在 PowerShell 貼上官方安裝指令（裝到 `%LOCALAPPDATA%\agy\bin`）：
+
+  ```powershell
+  irm https://antigravity.google/cli/install.ps1 | iex
+  ```
+
+  裝完**關掉 PowerShell 再重開一個**（PATH 要新視窗才生效），驗證：
+
+  ```powershell
+  agy --version
+  agy models
+  ```
+
+  兩個都要有反應。然後第一次跑 `agy`，照指示在瀏覽器用 Google 帳號登入一次（登入憑證存在你電腦上，之後派工都用它；登入過期時派工會失敗，恢復方法見 [docs/call-agy.md](call-agy.md)）。
+  - **裝完找不到 `agy`：** 關掉 PowerShell 再重開一個（剛裝好 PATH 還沒刷新）；還是找不到，檢查 `%LOCALAPPDATA%\agy\bin\agy.exe` 是否存在，存在就把那個資料夾加進 PATH 再重開 PowerShell。
 - 下面出現的 `<tailscale-ip>`、`C:\MuseBridge`、`C:\jupyter-env`、`8888` 都是固定寫法：路徑與連接埠照抄，IP 換成你自己的 Tailscale IP。
 
 ---
@@ -205,7 +220,7 @@ Copy-Item C:\MuseForWindows\musebridge\MuseBridgeTray.exe C:\MuseBridge\MuseBrid
 Get-Content C:\MuseBridge\MuseBridgeTray.settings.json
 ```
 
-第二句會印出檔案內容，應該是 `{"UserProfile": "C:\\Users\\<你的帳號>"}`（帳號換成你自己的）。**不要手打 JSON**，`ConvertTo-Json` 會自己處理反斜線跳脫，手打容易少一個 `\` 讓檔案壞掉。
+第二句會印出檔案內容（`ConvertTo-Json` 印的是多行縮排的 JSON，不是單行），裡面要有 `"UserProfile": "C:\\Users\\<你的帳號>"`（帳號換成你自己的）。**不要手打 JSON**，`ConvertTo-Json` 會自己處理反斜線跳脫，手打容易少一個 `\` 讓檔案壞掉。
 
 ### (b) 成功的樣子
 
@@ -315,7 +330,7 @@ Get-ScheduledTask -TaskName "MuseBridge-Login","MuseBridge-Boot","MuseBridge-Wat
 
 ### (a) 指令
 
-依序貼上三條。先刪同名舊規則再建（避免沿用舊的錯誤規則），三條都用 port 8888。
+依序貼上三條。先刪同名舊規則再建（避免沿用舊的錯誤規則），三條都用 port 8888。注意：port 8889 不是自動備援——Tray 只綁一個埠（預設 8888，不會自動退到 8889），這三條規則也只開 8888；8889 只是將來手動改 Tray `Port` 設定時的備用埠，改了要回來這一步同步改規則。
 
 第一條：只放行 Tailnet（MuseBridge-Allow-Tailnet）：
 
@@ -369,7 +384,7 @@ Get-NetFirewallRule -DisplayName "MuseBridge-*"
 
 ### (a) 指令
 
-在桌面新建一個檔案，檔名 `啟動 MuseBridge.bat`，內容如下（用記事本貼上後存檔；存檔編碼選 UTF-8，換行用 CRLF，才不會在中文 Windows 上亂碼）：
+在桌面新建一個檔案，檔名 `啟動 MuseBridge.bat`，內容如下（用記事本貼上後存檔；存檔編碼選「UTF-8（無 BOM）」，換行用 CRLF，才不會在中文 Windows 上亂碼。**不要存成含 BOM 的 UTF-8**：Windows 記事本的 UTF-8 預設含 BOM，含 BOM 時 `cmd.exe` 會在第一行 `@echo off` 報錯；如果記事本沒有無 BOM 的選項，改用 VS Code／Notepad++ 存檔（選 UTF-8 無 BOM），或請 Muse 幫你寫檔）：
 
 ```bat
 @echo off
@@ -391,11 +406,11 @@ if errorlevel 1 (
     echo 已叫起 Tray（MuseBridge-Login）。
 )
 echo.
-rem --- 2. 等 Tailscale 連線（只看 Self.Online）---
+rem --- 2. 等 Tailscale 連線（只看 Self.Online；找 tailscale 時先查 PATH，找不到才用預設安裝路徑）---
 echo 等待 Tailscale 連線中...
 set /a TS_TRIES=0
 :ts_wait
-powershell -NoProfile -Command "if ((& 'C:\Program Files\Tailscale\tailscale.exe' status --json | ConvertFrom-Json).Self.Online -eq $true) { exit 0 } else { exit 1 }" >nul 2>&1
+powershell -NoProfile -Command "$c = Get-Command tailscale -ErrorAction SilentlyContinue; $e = if ($c) { $c.Source } elseif (Test-Path 'C:\Program Files\Tailscale\tailscale.exe') { 'C:\Program Files\Tailscale\tailscale.exe' }; if ($e -and ((& $e status --json | ConvertFrom-Json).Self.Online -eq $true)) { exit 0 } else { exit 1 }" >nul 2>&1
 if not errorlevel 1 goto ts_ok
 set /a TS_TRIES+=1
 if %TS_TRIES% GEQ 20 (
@@ -411,7 +426,12 @@ rem --- 3. 取得 Tailscale IPv4 並等 Jupyter 就緒（Jupyter 只綁 Tailscal
 :jupyter_wait
 set "TS_IP="
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "$c = Get-Command tailscale -ErrorAction SilentlyContinue; $e = if ($c) { $c.Source } elseif (Test-Path 'C:\Program Files\Tailscale\tailscale.exe') { 'C:\Program Files\Tailscale\tailscale.exe' } else { $null }; if ($e) { $ip = & $e ip -4 2>$null | Select-Object -First 1; if ($ip) { $ip.Trim() } }" 2^>nul`) do set "TS_IP=%%i"
-if "%TS_IP%"=="" set "TS_IP=127.0.0.1"
+if "%TS_IP%"=="" (
+    echo [錯誤] 拿不到 Tailscale IP：Tailscale 可能還沒連上，或剛才第 2 步就沒等到它。
+    echo 請先確認 Tailscale 顯示 Connected，再重跑這個檔案。Jupyter 只綁 Tailscale IP，不綁 127.0.0.1，退回 127.0.0.1 是等不到東西的。
+    pause
+    exit /b 1
+)
 echo 等待 Jupyter 就緒中（http://%TS_IP%:8888）...
 set /a J_TRIES=0
 :j_wait
@@ -451,8 +471,9 @@ Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\MuseBrid
 
 ### (c) 常見失敗與修法
 
-- **雙擊 bat 後出現亂碼：** 存檔編碼或換行不對。用記事本重新存一次，編碼選 UTF-8，確定是 CRLF 換行。
+- **雙擊 bat 後出現亂碼，或第一行就報錯（`@echo off` 附近）：** 存檔編碼或換行不對。用記事本重新存一次，編碼選「UTF-8（無 BOM）」，確定是 CRLF 換行。含 BOM 的 UTF-8 會讓 `cmd.exe` 在第一行就報錯；記事本沒有無 BOM 的選項時，改用 VS Code／Notepad++ 存檔，或請 Muse 幫你寫檔。
 - **bat 說 Tailscale 一直未連線：** 先看第 2 步：Tailscale 是否已登入、是否顯示 Connected。Tailscale 沒連上，bat 會等一段時間後跳過，Jupyter 那段還是會繼續等。
+- **bat 說「拿不到 Tailscale IP」就停住了：** Tailscale 還沒連上（或剛才第 2 步就沒等到它）。先確認 Tailscale 顯示 Connected，再重跑這個檔案；不要把 IP 改成 `127.0.0.1`，Jupyter 不綁那個位址，改了也等不到。
 - **bat 說 Jupyter 一直未就緒：** 看右下角 Tray 圖示狀態與 `C:\MuseBridge\tray.log`；通常是第 4 步密碼沒設好、第 5 步 exe 不在、或第 6 步排程沒建好。回到對應的步驟檢查，不要只重跑 bat。
 
 ### (d) 失敗後重跑
@@ -482,7 +503,7 @@ Copy-Item jupyter\config.example.json jupyter\config.json
 ```
 
 - `host`：填第 2 步記下的 Tailscale IP（`100.x.x.x`），不要留佔位符 `<tailscale-ip>`。
-- `password_file`：填密碼檔的完整路徑（見下方密碼交接；電腦上跑第 10 步時填你電腦上的 `jupyter-password.txt` 路徑，Muse 那邊則填 Muse 工作區裡的 `jupyter-password.txt` 路徑）。`config.json` 只寫路徑，不寫密碼本身。
+- `password_file`：填密碼檔的完整路徑（見下方密碼交接；電腦上跑第 10 步時填你電腦上的 `jupyter-password.txt` 路徑，Muse 那邊則填 Muse 工作區裡的 `jupyter-password.txt` 路徑）。`config.json` 只寫路徑，不寫密碼本身。**電腦上的密碼檔要放好**：放在只有你能看到的地方（例如 `C:\MuseBridge\jupyter-password.txt`，或任何只有你能存取的資料夾），不要放桌面、不要放 OneDrive／Dropbox 這類會同步或共享的資料夾。第 10 步的 `check-all.ps1` 要用電腦上這份密碼檔登入驗證，所以驗收通過之前不要刪它；驗收通過後想清掉也可以，但之後再跑 `check-all.ps1` 會因為找不到密碼檔而在 Jupyter 段失敗——到時再從第 4 步的密碼重新建一個密碼檔、改 `config.json` 的路徑就好。
 - `ports`：照抄 `[8888, 8889]`。
 
 ### (b) 成功的樣子
@@ -523,7 +544,7 @@ schtasks /run /tn "MuseBridge-Login"
 powershell -ExecutionPolicy Bypass -NoProfile -File scripts\check-all.ps1
 ```
 
-它會依序檢查五段：Tailscale → Jupyter 登入 → Tray（程序、排程、防火牆、虛擬環境、看門狗狀態）→ kernel 數量 → agy CLI。每一段印出 PASS / FAIL / SKIP，最後印出 Summary。
+它會依序檢查五段：Tailscale → Jupyter 登入 → Tray（程序、排程與 -Settings、防火牆、venv 執行檔、Tray 檔案、看門狗心跳）→ kernel 數量 → agy CLI。每一段印出 PASS / FAIL / SKIP，最後印出 Summary。
 
 ### (b) 成功的樣子
 
@@ -542,8 +563,8 @@ Result: PASS - all segments ok.
 - **Jupyter 段 FAIL：** 回到第 4 步（密碼或雜湊位置）或第 3 步（JupyterLab 沒裝好）。
 - **Tray 段 FAIL：** 回到第 5 步（exe 不在 `C:\MuseBridge\`）、第 6 步（排程缺了或 Tray 沒起來）或第 7 步（防火牆規則缺了），看 FAIL 訊息寫的是哪一項。
 - **某段 SKIP：** 在 Windows 電腦上跑 `check-all.ps1` 時，若 `Jupyter` 段失敗，則 `Kernels` 段會印 `SKIP`（跳過）；若在非 Windows 機器跑 `check-all.py`，`Tray` 段會印 `SKIP`。SKIP 不算 FAIL，但 Summary 會註明「PASS (with skipped segment(s))」——代表不是每一段都驗過，缺的那段要另外確認。
-- **`agy CLI` 段 FAIL：** 電腦的 PATH 找不到 `agy` 指令或 `agy --help` 失敗；請確認已安裝 Antigravity CLI 並可在 PowerShell 執行 `agy --help`。
-- **kernel 數量超過上限（`Kernels` 段 FAIL）：** 預設超過 10 個 kernel 時會報 **FAIL**（並印出清理指令）。請先用 `--dry-run` 預覽，確認長任務都已改走 WMI 後，再執行 `python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi` 清理（詳見 `docs/jupyter.md`）。
+- **`agy CLI` 段 FAIL：** 電腦的 PATH 找不到 `agy` 指令或 `agy --help` 失敗。請先照前置條件「安裝 Antigravity CLI（agy）」裝好（`irm https://antigravity.google/cli/install.ps1 | iex`，再跑 `agy --version` 確認）；若是之後派工時才說登入過期，在電腦上重新互動登入一次 agy 再重派（見 [docs/call-agy.md](call-agy.md)）。
+- **kernel 數量超過上限（`Kernels` 段 FAIL）：** 預設超過 10 個 kernel 時會報 **FAIL**（並印出清理指令）。請先用 `--dry-run` 預覽，確認長任務都已改走 WMI 後，再執行 `python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi` 清理（若電腦上只有 `py` 能用，把 `python` 換成 `py`；詳見 `docs/jupyter.md`）。
 
 ### (d) 失敗後重跑
 
@@ -566,14 +587,14 @@ Result: PASS - all segments ok.
 
 ### 一定會刪的：三個排程、三條防火牆規則
 
-先停掉正在跑的 Tray，再刪排程與防火牆規則：
+先刪三個排程，再停 Tray、刪防火牆規則。**順序不能反過來**：先停 Tray 的話，看門狗會在 1 分鐘內把它拉回來，之後的刪除就白做了。
 
 ```powershell
-Get-Process -Name "MuseBridgeTray" -ErrorAction SilentlyContinue | Stop-Process -Force
-
 schtasks /delete /tn "MuseBridge-Login" /f
 schtasks /delete /tn "MuseBridge-Boot" /f
 schtasks /delete /tn "MuseBridge-Watchdog" /f
+
+Get-Process -Name "MuseBridgeTray" -ErrorAction SilentlyContinue | Stop-Process -Force
 
 Remove-NetFirewallRule -DisplayName "MuseBridge-Allow-Tailnet" -ErrorAction SilentlyContinue
 Remove-NetFirewallRule -DisplayName "MuseBridge-Block-LAN" -ErrorAction SilentlyContinue

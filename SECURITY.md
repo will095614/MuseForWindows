@@ -8,7 +8,7 @@
 - Token（Tailscale、Jupyter、GitHub 或其他服務的 token）
 - API key（任何服務的 API key）
 - 私鑰、憑證（`.pem`、`.key`、`.pfx` 等）
-- 個人資訊：Tailscale IP、GitHub 帳號以外的個人帳號、電子郵件、Windows 使用者名稱、個人路徑
+- 個人資訊：Tailscale IP、GitHub 帳號以外的個人帳號、電子郵件（公開安全聯繫信箱除外：下方「回報安全問題」一節的維護者聯繫信箱是刻意公開的）、Windows 使用者名稱、個人路徑
 
 repo 裡只留佔位符：`<tailscale-ip>`、`<GitHub 帳號>`、`<工作區路徑>`。真正的值填在本機設定檔裡，留在各自電腦上，不共用。
 
@@ -25,8 +25,6 @@ repo 裡只留佔位符：`<tailscale-ip>`、`<GitHub 帳號>`、`<工作區路�
 如果你發現本專案有安全問題（例如 repo 裡不小心出現了密碼、token 或 API key，或有其他安全漏洞），請不要公開發 issue。
 
 **請用 GitHub 的私人漏洞回報（Private vulnerability reporting）回報：** 到 repo 頁面 → `Security` 分頁 → `Report a vulnerability`，照表單填寫問題內容與位置。只有維護者看得到這份回報，不會公開。
-
-發版前，維護者請先到 repo 的 `Settings` → `Security` 確認已開啟 Private vulnerability reporting；如果尚未開啟，開了才能用上面這個管道。
 
 如果私人漏洞回報無法使用（例如你沒有 GitHub 帳號），請直接聯繫 repo 維護者（聯繫方式：will095614@gmail.com，或透過 GitHub 帳號 will095614），說明問題內容與位置。
 

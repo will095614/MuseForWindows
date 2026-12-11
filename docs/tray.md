@@ -18,7 +18,7 @@ Tray 圖示用顏色表示狀態：
 | 綠 | 正常運作 |
 | 黃 | 啟動中，或 Tailscale 未連線 |
 | 紅 | 啟動失敗、port 8888 被佔用、無法取得 Tailscale 位址，或 24 小時內自動重啟失敗達上限 |
-| 灰 | 已停止 |
+| 灰 | 已停止（按「停止 Jupyter」時圖示變灰；按「結束」時圖示整個消失，並寫入 `user_stopped.flag`） |
 
 ### 排程
 
@@ -55,7 +55,7 @@ Tray 圖示用顏色表示狀態：
 ### 結束語意
 
 - Tray 按「結束」：只停 Jupyter，**不停 Tailscale**。
-- 按結束後會寫入 `user_stopped.flag`，看門狗看到這個旗標就不會把 Jupyter 拉回來。
+- 按「結束」後圖示整個消失（不是變灰），並寫入 `user_stopped.flag`，看門狗看到這個旗標就不會把 Jupyter 拉回來。按「停止 Jupyter」時圖示只會變灰，不寫旗標，右鍵再按「啟動 Jupyter」就能回來。
 - 重開機後，開機排程（`MuseBridge-Boot`）與登入排程（`MuseBridge-Login`）啟動時都會清除旗標，Jupyter 自動回來。
 
 ### 驗證流程（冷開機完整路徑）

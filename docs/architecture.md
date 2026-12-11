@@ -17,7 +17,7 @@ Muse（雲端，分工＋驗證＋回報）
   │
   ├── Tailscale 加密通道 ──► Windows 電腦
   │                           ├─ MuseBridgeTray（Tray，看門狗、心跳、圖示、log 輪替）
-  │                           ├─ JupyterLab（本機執行環境，port 8888，8889 備援）
+  │                           ├─ JupyterLab（本機執行環境，port 8888；8889 不是自動備援，只是手動改 Tray Port 設定時的備用埠，改了要同步改防火牆）
   │                           ├─ Tailscale（只用來連到本機電腦的 Jupyter）
   │                           └─ agy -p（經本機 WMI 派工，難的 coding 才用，燒 agy Pro 池）
   │
@@ -38,7 +38,7 @@ Muse（雲端，分工＋驗證＋回報）
 
 - PC 上的 JupyterLab 是唯一的本機執行通道，根目錄整顆 C 槽。
 - 本機工作預設由 Muse 自己經 Jupyter 直接做；agy 只是難 coding 的升級管道，不是預設。
-- 連線走 Tailscale，位址是 `<tailscale-ip>:8888`，8889 為備援連接埠。
+- 連線走 Tailscale，位址是 `<tailscale-ip>:8888`。8889 不是自動備援：Tray 只綁定單一埠（`--ServerApp.port_retries=0`），防火牆也只開 8888；8889 只是手動改 Tray `Port` 設定時的備用埠，改了要同步改防火牆。
 - 登入流程寫在 `jupyter/driver.py`（去機密版，讀本機設定檔，不寫死 IP 或密碼）。
 - Jupyter 密碼每次讀本機檔案，不另存；密碼走文字檔交接，不貼對話。
 

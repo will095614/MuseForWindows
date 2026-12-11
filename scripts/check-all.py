@@ -7,7 +7,10 @@ segment fails). The result line says PASS only when every segment
 passed; any skipped segment is named in the result line, never
 silently counted as a pass.
 Run it on the PC, or from any machine that reaches the PC over Tailscale
-(it uses jupyter/driver.py for the Jupyter segments).
+(it uses jupyter/driver.py for the Jupyter segments). From a remote
+machine (non-Windows), the PC-only segments - Tailscale, Tray and
+agy CLI - report SKIP instead of a false FAIL; Jupyter and Kernels are
+the segments that prove the tunnel and the server from there.
 
 Segments, in order:
   1. Tailscale   - client running and backend up
@@ -32,6 +35,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jupyter"))
 import driver
@@ -45,7 +49,17 @@ def segment(name, state, detail):
 
 
 def check_tailscale():
-    """Tailscale client up? Checked via `tailscale status --json`."""
+    """Tailscale client up? Checked via `tailscale status --json`.
+
+    Only meaningful on the PC itself. From a remote machine the local
+    Tailscale client is the PC's, not this machine's, so this reports
+    SKIP there; the Jupyter login below is the proof the tunnel works.
+    """
+    if platform.system() != "Windows":
+        segment("Tailscale", "SKIP",
+                "not on the PC; the Tailscale client lives there - "
+                "the Jupyter login below proves the tunnel works")
+        return
     exe = shutil.which("tailscale")
     if not exe and platform.system() == "Windows":
         fallback = r"C:\Program Files\Tailscale\tailscale.exe"
@@ -95,8 +109,9 @@ def check_jupyter(config):
 
 
 def check_tray():
-    """Tray process + scheduled tasks + firewall rules + venv. Single
-    install: bridge root C:\\MuseBridge, venv C:\\jupyter-env, all three
+    """Tray process + scheduled tasks + firewall rules + venv + Tray
+    files + task -Settings + watchdog heartbeat. Single install:
+    bridge root C:\\MuseBridge, venv C:\\jupyter-env, all three
     scheduled tasks and all three firewall rules are required. Only
     meaningful on the PC itself; elsewhere this reports SKIP rather
     than a false FAIL."""
@@ -133,9 +148,64 @@ def check_tray():
         segment("Tray", "FAIL", "tray check failed: %s" % e)
         return
 
-    venv_ok = os.path.isdir(r"C:\jupyter-env")
+    # A venv folder alone proves nothing (step 3 of install-steps.md):
+    # the executables inside it must answer. Same for the Tray files.
+    venv_ok = (os.path.isfile(r"C:\jupyter-env\Scripts\python.exe")
+               and os.path.isfile(r"C:\jupyter-env\Scripts\jupyter.exe"))
+    tray_exe_ok = os.path.isfile(r"C:\MuseBridge\MuseBridgeTray.exe")
+    tray_settings_ok = os.path.isfile(
+        r"C:\MuseBridge\MuseBridgeTray.settings.json")
 
+    # Task -Settings: all three tasks must have the battery/timeout
+    # settings from step 6 (DisallowStartIfOnBatteries=False,
+    # StopIfGoingOnBatteries=False, ExecutionTimeLimit=00:00:00).
+    # Skipped when a task is missing - that problem is already reported.
+    settings_ok = True
+    settings_detail = ""
+    if not missing_tasks:
+        try:
+            ps = (
+                "Get-ScheduledTask -TaskName 'MuseBridge-Login',"
+                "'MuseBridge-Boot','MuseBridge-Watchdog' -ErrorAction Stop | "
+                "ForEach-Object { $_.TaskName + ':' + "
+                "$_.Settings.DisallowStartIfOnBatteries + ',' + "
+                "$_.Settings.StopIfGoingOnBatteries + ',' + "
+                "$_.Settings.ExecutionTimeLimit }"
+            )
+            sp = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps],
+                capture_output=True, text=True, errors="replace", timeout=30,
+            )
+            lines = [ln.strip() for ln in (sp.stdout or "").splitlines()
+                     if ln.strip()]
+            bad = [ln for ln in lines
+                   if not ln.endswith(":False,False,00:00:00")]
+            if sp.returncode != 0 or len(lines) != 3 or bad:
+                settings_ok = False
+                settings_detail = ("task -Settings wrong: %s"
+                                   % ("; ".join(bad) if bad
+                                      else "could not read task settings"))
+        except Exception as e:
+            settings_ok = False
+            settings_detail = "could not read task settings: %s" % e
+
+    # Watchdog heartbeat: the Tray writes heartbeat-ui.txt /
+    # heartbeat-headless.txt; the newest one must be fresh (5 min).
     tray_dir = r"C:\MuseBridge"
+    hb_age = None
+    for hb in (os.path.join(tray_dir, "heartbeat-ui.txt"),
+               os.path.join(tray_dir, "heartbeat-headless.txt")):
+        if os.path.exists(hb):
+            age = time.time() - os.path.getmtime(hb)
+            if hb_age is None or age < hb_age:
+                hb_age = age
+    hb_problem = None
+    if hb_age is None:
+        hb_problem = ("no heartbeat file "
+                      "(heartbeat-ui.txt / heartbeat-headless.txt)")
+    elif hb_age > 300:
+        hb_problem = "heartbeat stale (newest is %d s old)" % int(hb_age)
+
     notes = []
     if os.path.exists(os.path.join(tray_dir, "watchdog_pause_until.txt")):
         notes.append("watchdog paused")
@@ -153,11 +223,29 @@ def check_tray():
     if missing_fw:
         problems.append("firewall rule(s) missing: %s" % ", ".join(missing_fw))
     if not venv_ok:
-        problems.append(r"venv missing: C:\jupyter-env")
+        problems.append(r"venv incomplete: C:\jupyter-env\Scripts\python.exe "
+                        r"or jupyter.exe missing (a folder alone is not a venv)")
+    if not tray_exe_ok:
+        problems.append(r"MuseBridgeTray.exe missing: C:\MuseBridge")
+    if not tray_settings_ok:
+        problems.append(r"MuseBridgeTray.settings.json missing: C:\MuseBridge "
+                        r"(re-run install-steps.md step 5 to rewrite it)")
+    if not settings_ok:
+        problems.append(settings_detail
+                        + " (re-run install-steps.md step 6 for that task)")
+    if hb_problem:
+        problems.append(hb_problem
+                        + " (Tray may be stuck; check C:\\MuseBridge\\tray.log)")
+    if os.path.exists(os.path.join(tray_dir, "failure_budget.json")):
+        problems.append("failure budget exhausted (failure_budget.json "
+                        "present): Tray needs attention - restart Jupyter "
+                        "from the tray to clear it")
     if not problems:
         segment("Tray", "PASS",
-                "MuseBridgeTray running; tasks: %s; firewall rules: %s; venv: C:\\jupyter-env%s"
-                % (", ".join(found), ", ".join(fw_rules), detail))
+                "MuseBridgeTray running; tasks: %s (settings ok); firewall "
+                "rules: %s; venv executables ok; Tray files ok; heartbeat "
+                "fresh (%d s)%s"
+                % (", ".join(found), ", ".join(fw_rules), int(hb_age), detail))
     else:
         segment("Tray", "FAIL", "%s (found tasks: %s)%s"
                 % ("; ".join(problems), ", ".join(found), detail))
@@ -179,6 +267,7 @@ def check_kernels(session, warn_above):
         segment("Kernels", "FAIL",
                 "%d kernels on server (above warn level %d); clean up with: "
                 "python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi"
+                " (or py if python is not on PATH)"
                 "  (preview first with --dry-run)"
                 % (count, warn_above))
     else:
@@ -186,7 +275,15 @@ def check_kernels(session, warn_above):
 
 
 def check_agy():
-    """agy CLI present and responding to --help."""
+    """agy CLI present and responding to --help.
+
+    agy is installed on the PC, not on a remote machine, so from
+    anywhere else this reports SKIP rather than a false FAIL.
+    """
+    if platform.system() != "Windows":
+        segment("agy CLI", "SKIP",
+                "agy is installed on the PC, not on this machine")
+        return
     exe = shutil.which("agy")
     if not exe:
         segment("agy CLI", "FAIL", "agy command not found on PATH")

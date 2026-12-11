@@ -130,19 +130,39 @@ def _proxy_url():
 
 
 def proxy_parts():
-    """(proxy_host, proxy_port) for websocket clients, or (None, None)."""
+    """(proxy_host, proxy_port) for websocket clients, or (None, None).
+
+    The 3130 default port belongs to the runtime proxy host only. A
+    custom proxy without an explicit port uses its scheme default
+    (http 80 / https 443); silently pointing it at 3130 would break it.
+    """
     proxy = _proxy_url()
     if not proxy:
         return None, None
     u = urllib.parse.urlparse(proxy if "://" in proxy else "//" + proxy)
-    return u.hostname, u.port or _RUNTIME_PROXY_PORT
+    if u.port is not None:
+        return u.hostname, u.port
+    if u.hostname == _RUNTIME_PROXY_HOST:
+        return u.hostname, _RUNTIME_PROXY_PORT
+    return u.hostname, {"http": 80, "https": 443}.get(u.scheme or "http", 80)
 
 
 def _opener(cj):
     handlers = [urllib.request.HTTPCookieProcessor(cj)]
     proxy = _proxy_url()
     if proxy:
-        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+        host = urllib.parse.urlparse(
+            proxy if "://" in proxy else "//" + proxy
+        ).hostname
+        if host == _RUNTIME_PROXY_HOST:
+            # Runtime proxy: explicit mapping (it is the only proxy this
+            # machine is meant to use for the tailnet).
+            handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+        else:
+            # Custom proxy: let urllib read the environment so NO_PROXY
+            # entries are honored. An explicit dict would ignore NO_PROXY
+            # and route even bypass-listed hosts through the proxy.
+            handlers.append(urllib.request.ProxyHandler())
     return urllib.request.build_opener(*handlers)
 
 
@@ -323,6 +343,7 @@ def api_get(opener, cj, path, base=None):
 
 def api_put_text(opener, cj, path, content, base=None):
     """Create/overwrite a text file under the server root. Returns its metadata."""
+    path = path.lstrip("/")
     base = base or get_base()
     url = base + "/api/contents/" + "/".join(
         urllib.parse.quote(s) for s in path.split("/")

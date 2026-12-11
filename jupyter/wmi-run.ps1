@@ -75,10 +75,18 @@ param(
 
     [switch]$Wait,
 
+    # 35791 min is the largest timeout whose millisecond value still
+    # fits Int32: 35791 * 60 * 1000 = 2147460000 < 2147483647.
+    # WaitForExit takes Int32 milliseconds; anything larger overflows.
+    [ValidateRange(0, 35791)]
     [int]$TimeoutMinutes = 120
 )
 
 $ErrorActionPreference = 'Stop'
+
+if (-not (Test-Path -Path $WorkingDirectory -PathType Container)) {
+    throw "WorkingDirectory does not exist: $WorkingDirectory"
+}
 
 if (-not [System.IO.Path]::IsPathRooted($StatusFile)) {
     $StatusFile = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $StatusFile))

@@ -6,8 +6,9 @@
   Runs on the Windows PC. Checks, in order:
     1. Tailscale   - client running and backend up
     2. Jupyter     - login page answers and login succeeds (config.json)
-    3. Tray        - MuseBridgeTray process, scheduled tasks, firewall
-                     rules, venv, watchdog state
+    3. Tray        - MuseBridgeTray process, scheduled tasks and their
+                     -Settings, firewall rules, venv executables,
+                     Tray files, watchdog heartbeat freshness
     4. Kernels     - kernel count on the server (fails when above threshold)
     5. agy CLI     - agy command present and responding to --help
 
@@ -137,9 +138,46 @@ try {
         if ($LASTEXITCODE -ne 0 -or $fwOut -match 'No rules match') { $missingFw += $rule }
     }
 
-    $venvOk = Test-Path 'C:\jupyter-env'
+    # A venv folder alone proves nothing (step 3 of install-steps.md):
+    # the executables inside it must exist. Same for the Tray files.
+    $venvOk = (Test-Path 'C:\jupyter-env\Scripts\python.exe') -and (Test-Path 'C:\jupyter-env\Scripts\jupyter.exe')
+    $trayExeOk = Test-Path 'C:\MuseBridge\MuseBridgeTray.exe'
+    $traySettingsOk = Test-Path 'C:\MuseBridge\MuseBridgeTray.settings.json'
 
+    # Task -Settings: all three tasks must have the battery/timeout
+    # settings from step 6 (DisallowStartIfOnBatteries=False,
+    # StopIfGoingOnBatteries=False, ExecutionTimeLimit=00:00:00).
+    # Skipped when a task is missing - that problem is already reported.
+    $settingsOk = $true
+    $settingsDetail = ''
+    if ($missingTasks.Count -eq 0) {
+        try {
+            $settingsLines = @(Get-ScheduledTask -TaskName 'MuseBridge-Login','MuseBridge-Boot','MuseBridge-Watchdog' -ErrorAction Stop | ForEach-Object { $_.TaskName + ':' + $_.Settings.DisallowStartIfOnBatteries + ',' + $_.Settings.StopIfGoingOnBatteries + ',' + $_.Settings.ExecutionTimeLimit })
+            $badSettings = @($settingsLines | Where-Object { -not $_.EndsWith(':False,False,00:00:00') })
+            if ($settingsLines.Count -ne 3 -or $badSettings.Count -gt 0) {
+                $settingsOk = $false
+                if ($badSettings.Count -gt 0) { $settingsDetail = "task -Settings wrong: $($badSettings -join '; ')" } else { $settingsDetail = 'task -Settings wrong: could not read task settings' }
+            }
+        } catch {
+            $settingsOk = $false
+            $settingsDetail = "could not read task settings: $_"
+        }
+    }
+
+    # Watchdog heartbeat: the Tray writes heartbeat-ui.txt /
+    # heartbeat-headless.txt; the newest one must be fresh (5 min).
     $trayDir = 'C:\MuseBridge'
+    $hbAge = $null
+    foreach ($hb in @((Join-Path $trayDir 'heartbeat-ui.txt'), (Join-Path $trayDir 'heartbeat-headless.txt'))) {
+        if (Test-Path $hb) {
+            $age = ((Get-Date).ToUniversalTime() - (Get-Item $hb).LastWriteTimeUtc).TotalSeconds
+            if ($null -eq $hbAge -or $age -lt $hbAge) { $hbAge = $age }
+        }
+    }
+    $hbProblem = $null
+    if ($null -eq $hbAge) { $hbProblem = 'no heartbeat file (heartbeat-ui.txt / heartbeat-headless.txt)' }
+    elseif ($hbAge -gt 300) { $hbProblem = "heartbeat stale (newest is $([int]$hbAge) s old)" }
+
     $notes = @()
     if (Test-Path (Join-Path $trayDir 'watchdog_pause_until.txt')) { $notes += 'watchdog paused' }
     if (Test-Path (Join-Path $trayDir 'user_stopped.flag')) { $notes += 'user stopped flag present' }
@@ -149,9 +187,14 @@ try {
     if (-not $tray) { $problems += 'MuseBridgeTray process not running' }
     if ($missingTasks.Count -gt 0) { $problems += "scheduled task(s) missing: $($missingTasks -join ', ')" }
     if ($missingFw.Count -gt 0) { $problems += "firewall rule(s) missing: $($missingFw -join ', ')" }
-    if (-not $venvOk) { $problems += 'venv missing: C:\jupyter-env' }
+    if (-not $venvOk) { $problems += 'venv incomplete: C:\jupyter-env\Scripts\python.exe or jupyter.exe missing (a folder alone is not a venv)' }
+    if (-not $trayExeOk) { $problems += 'MuseBridgeTray.exe missing: C:\MuseBridge' }
+    if (-not $traySettingsOk) { $problems += 'MuseBridgeTray.settings.json missing: C:\MuseBridge (re-run install-steps.md step 5 to rewrite it)' }
+    if (-not $settingsOk) { $problems += "$settingsDetail (re-run install-steps.md step 6 for that task)" }
+    if ($hbProblem) { $problems += "$hbProblem (Tray may be stuck; check C:\MuseBridge\tray.log)" }
+    if (Test-Path (Join-Path $trayDir 'failure_budget.json')) { $problems += 'failure budget exhausted (failure_budget.json present): Tray needs attention - restart Jupyter from the tray to clear it' }
     if ($problems.Count -eq 0) {
-        Write-Segment 'Tray' 'PASS' ("MuseBridgeTray running (PID $(($tray | Select-Object -First 1).Id)); scheduled tasks: $($foundTasks -join ', '); firewall rules: $($fwRules -join ', '); venv: C:\jupyter-env$noteStr")
+        Write-Segment 'Tray' 'PASS' ("MuseBridgeTray running (PID $(($tray | Select-Object -First 1).Id)); scheduled tasks: $($foundTasks -join ', ') (settings ok); firewall rules: $($fwRules -join ', '); venv executables ok; Tray files ok; heartbeat fresh ($([int]$hbAge) s)$noteStr")
     } else {
         Write-Segment 'Tray' 'FAIL' (($problems -join '; ') + " (found tasks: $($foundTasks -join ', '))$noteStr")
     }
@@ -169,7 +212,7 @@ if (-not $jupyterBase) {
         $kernels = Invoke-RestMethod @reqParams
         $count = @($kernels).Count
         if ($count -gt $KernelWarnAbove) {
-            Write-Segment 'Kernels' 'FAIL' "$count kernels on server (above warn level $KernelWarnAbove); clean up with: python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi  (preview first with --dry-run)"
+            Write-Segment 'Kernels' 'FAIL' "$count kernels on server (above warn level $KernelWarnAbove); clean up with: python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi  (or py if python is not on PATH; preview first with --dry-run)"
         } else {
             Write-Segment 'Kernels' 'PASS' "$count kernel(s) on server"
         }
@@ -185,10 +228,10 @@ try {
     if ($LASTEXITCODE -eq 0 -and $helpOut) {
         Write-Segment 'agy CLI' 'PASS' "agy found at $($agy.Source) and answers --help"
     } else {
-        Write-Segment 'agy CLI' 'FAIL' 'agy found but --help did not succeed'
+        Write-Segment 'agy CLI' 'FAIL' 'agy found but --help did not succeed (if login expired, re-login interactively on the PC first - see docs/call-agy.md)'
     }
 } catch {
-    Write-Segment 'agy CLI' 'FAIL' 'agy command not found on PATH'
+    Write-Segment 'agy CLI' 'FAIL' 'agy command not found on PATH - install Antigravity CLI first (see docs/install-steps.md prerequisites: irm https://antigravity.google/cli/install.ps1 | iex, then agy --version)'
 }
 
 # --- Summary --------------------------------------------------------------

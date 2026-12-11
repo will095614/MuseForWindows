@@ -8,6 +8,7 @@ Muse 要在使用者自己的 Windows 電腦上工作時用，例如「在電腦
 
 - 要在本機 Windows 電腦執行的指令、腳本或需讀寫的檔案路徑。
 - 連線設定檔（含 `<tailscale-ip>` 與連接埠）與本機密碼檔路徑（不含明文密碼）。
+- Muse 這邊的執行環境要先裝 `websocket-client`（`pip install websocket-client`），否則 `JupyterKernel()` 會報 `ModuleNotFoundError`（見 `docs/jupyter.md`）。
 
 ## 怎麼連
 
@@ -18,7 +19,7 @@ Muse 要在使用者自己的 Windows 電腦上工作時用，例如「在電腦
 ## 怎麼跑：看任務長短決定
 
 - **短任務**（快速完成、不需跨 kernel 存活）：直接在 kernel 裡跑。
-- **長任務**（耗時較長或需在背景持續執行）：走 WMI `Win32_Process Create` 啟動（起 PowerShell 時加上 `-WindowStyle Hidden` 避免視窗遭誤關中斷），寫狀態檔（PID／開始／結束），跑完讀狀態檔驗收。不要讓長任務掛在 kernel 裡。
+- **長任務**（耗時較長或需在背景持續執行）：走 WMI `Win32_Process Create` 啟動（起 PowerShell 時加上 `-WindowStyle Hidden` 避免視窗遭誤關中斷），寫狀態檔（PID／開始／結束），跑完讀狀態檔驗收。不要讓長任務掛在 kernel 裡。用 repo 內建的 `jupyter/wmi-run.ps1`（它就是 WMI＋狀態檔的通用工具，狀態檔預設 `wmi-task-status.json`，含 PID／開始／結束／exit_code）。
 
 ## Kernel 紀律（最重要）
 
