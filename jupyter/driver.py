@@ -129,15 +129,20 @@ def _proxy_url():
     )
 
 
-def proxy_parts():
+def proxy_parts(host=None):
     """(proxy_host, proxy_port) for websocket clients, or (None, None).
 
     The 3130 default port belongs to the runtime proxy host only. A
     custom proxy without an explicit port uses its scheme default
     (http 80 / https 443); silently pointing it at 3130 would break it.
+    When host is given and it is in NO_PROXY, the target is reached
+    directly, so (None, None) is returned instead of hard-routing the
+    websocket through the proxy.
     """
     proxy = _proxy_url()
     if not proxy:
+        return None, None
+    if host and urllib.request.proxy_bypass(host):
         return None, None
     u = urllib.parse.urlparse(proxy if "://" in proxy else "//" + proxy)
     if u.port is not None:
@@ -159,10 +164,14 @@ def _opener(cj):
             # machine is meant to use for the tailnet).
             handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
         else:
-            # Custom proxy: let urllib read the environment so NO_PROXY
-            # entries are honored. An explicit dict would ignore NO_PROXY
-            # and route even bypass-listed hosts through the proxy.
-            handlers.append(urllib.request.ProxyHandler())
+            # Custom proxy: map both schemes to it. The driver only
+            # reads HTTPS_PROXY, and its targets are http://, so a bare
+            # ProxyHandler() (which only has an https entry) would
+            # bypass the proxy entirely. An explicit dict is safe here:
+            # CPython's ProxyHandler.proxy_open still calls
+            # proxy_bypass(), so NO_PROXY entries are honored.
+            handlers.append(urllib.request.ProxyHandler(
+                {"http": proxy, "https": proxy}))
     return urllib.request.build_opener(*handlers)
 
 

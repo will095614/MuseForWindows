@@ -562,7 +562,7 @@ Result: PASS - all segments ok.
 - **Tailscale 段 FAIL：** 回到第 2 步（Tailscale 沒連上）或第 7 步（防火牆擋掉）。
 - **Jupyter 段 FAIL：** 回到第 4 步（密碼或雜湊位置）或第 3 步（JupyterLab 沒裝好）。
 - **Tray 段 FAIL：** 回到第 5 步（exe 不在 `C:\MuseBridge\`）、第 6 步（排程缺了或 Tray 沒起來）或第 7 步（防火牆規則缺了），看 FAIL 訊息寫的是哪一項。
-- **某段 SKIP：** 在 Windows 電腦上跑 `check-all.ps1` 時，若 `Jupyter` 段失敗，則 `Kernels` 段會印 `SKIP`（跳過）；若在非 Windows 機器跑 `check-all.py`，`Tray` 段會印 `SKIP`。SKIP 不算 FAIL，但 Summary 會註明「PASS (with skipped segment(s))」——代表不是每一段都驗過，缺的那段要另外確認。
+- **某段 SKIP：** 在 Windows 電腦上跑 `check-all.ps1` 時，若 `Jupyter` 段失敗，則 `Kernels` 段會印 `SKIP`（跳過）；若在非 Windows 機器跑 `check-all.py`，`Tailscale`、`Tray` 與 `agy CLI` 三段都會印 `SKIP`。SKIP 不算 FAIL，但 Summary 會註明「PASS (with skipped segment(s))」——代表不是每一段都驗過，缺的那段要另外確認。
 - **`agy CLI` 段 FAIL：** 電腦的 PATH 找不到 `agy` 指令或 `agy --help` 失敗。請先照前置條件「安裝 Antigravity CLI（agy）」裝好（`irm https://antigravity.google/cli/install.ps1 | iex`，再跑 `agy --version` 確認）；若是之後派工時才說登入過期，在電腦上重新互動登入一次 agy 再重派（見 [docs/call-agy.md](call-agy.md)）。
 - **kernel 數量超過上限（`Kernels` 段 FAIL）：** 預設超過 10 個 kernel 時會報 **FAIL**（並印出清理指令）。請先用 `--dry-run` 預覽，確認長任務都已改走 WMI 後，再執行 `python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi` 清理（若電腦上只有 `py` 能用，把 `python` 換成 `py`；詳見 `docs/jupyter.md`）。
 

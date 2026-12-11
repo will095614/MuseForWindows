@@ -33,6 +33,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -84,7 +85,8 @@ class JupyterKernel:
             self.session_obj.base.replace("http://", "ws://")
             + "/api/kernels/%s/channels" % self.kernel_id
         )
-        phost, pport = driver.proxy_parts()
+        phost, pport = driver.proxy_parts(
+            urllib.parse.urlparse(self.session_obj.base).hostname)
         kwargs = {
             "cookie": self.session_obj.cookie_header,
             "timeout": 30,

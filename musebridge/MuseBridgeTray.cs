@@ -1223,6 +1223,15 @@ namespace MuseBridgeTray
             conflict = false;
             if (PortListening())
             {
+                if (string.IsNullOrEmpty(GetBindIp()))
+                {
+                    // Tailscale is down: the port is listening but we
+                    // cannot tell whose Jupyter it is (ProbeHttp needs
+                    // the bind IP). Neither adopt nor call it a conflict;
+                    // the monitor loop retries once Tailscale recovers.
+                    Log(logFile, "Port " + Port + " is listening but no Tailscale bind IP is available; cannot verify whose Jupyter it is, skipping adoption (not a conflict)");
+                    return null;
+                }
                 if (IsOurJupyter())
                 {
                     Log(logFile, "Adopted existing Jupyter on port " + Port + " (verified via /api/status + /login probe)");
@@ -1244,6 +1253,11 @@ namespace MuseBridgeTray
                     Thread.Sleep(1000);
                     if (PortListening())
                     {
+                        if (string.IsNullOrEmpty(GetBindIp()))
+                        {
+                            Log(logFile, "Port " + Port + " is listening but no Tailscale bind IP is available; cannot verify whose Jupyter it is, skipping adoption (not a conflict)");
+                            return null;
+                        }
                         if (IsOurJupyter())
                         {
                             Log(logFile, "Adopted existing Jupyter on port " + Port);
@@ -1715,6 +1729,9 @@ namespace MuseBridgeTray
 
         void SetState(string state, string text, bool balloon)
         {
+            // ExitApp disposes the tray; a health callback still in
+            // flight must not touch it afterwards.
+            if (exiting) return;
             if (uiMarshaler.InvokeRequired)
             {
                 uiMarshaler.BeginInvoke(new Action(delegate { SetState(state, text, balloon); }));
@@ -1751,8 +1768,14 @@ namespace MuseBridgeTray
                 if (Core.PortListening())
                 {
                     // Verify before adopting: a foreign process on the port
-                    // is a conflict, not our Jupyter.
-                    if (Core.IsOurJupyter())
+                    // is a conflict, not our Jupyter. With no bind IP
+                    // (Tailscale down) we cannot verify at all, so neither
+                    // adopt nor flag a conflict; the monitor retries later.
+                    if (string.IsNullOrEmpty(Core.GetBindIp()))
+                    {
+                        Core.Log(LogFile, "Port " + Core.Port + " is listening but no Tailscale bind IP is available; cannot verify whose Jupyter it is, waiting for Tailscale (not a conflict)");
+                    }
+                    else if (Core.IsOurJupyter())
                     {
                         monListening = true;
                         Core.Log(LogFile, "Existing Jupyter detected on port " + Core.Port + ", monitoring");
@@ -2048,6 +2071,7 @@ namespace MuseBridgeTray
 
         void OnHealthOk()
         {
+            if (exiting) return;
             portConflict = false;
             if (runningSinceSec < 0) runningSinceSec = Core.NowSec();
             if (Core.NowSec() - runningSinceSec > 300) crashCount = 0;
@@ -2062,6 +2086,7 @@ namespace MuseBridgeTray
 
         void OnHealthRestart(int ownerPid, bool ownerIsJupyter)
         {
+            if (exiting) return;
             if (ownerPid > 0 && !ownerIsJupyter)
             {
                 portConflict = true;

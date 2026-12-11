@@ -122,7 +122,10 @@ Copy-Item C:\MuseForWindows\musebridge\MuseBridgeTray.exe C:\MuseBridge\MuseBrid
   <li>最後，寫入 Tray 設定檔（<b>必做，不可跳過</b>）。開機、你還沒登入的時候，第 6 步的 Boot 排程會先把 Tray 叫起來；那時候是 S4U 環境，系統不一定會告訴 Tray 你的個人目錄在哪，Jupyter 就找不到密碼設定檔，結果是 Tray 在、Jupyter 在，但密碼登不進去。所以安裝當下就要把你的個人目錄寫死進設定檔——安裝時你是登入狀態，<code>$env:USERPROFILE</code> 一定是對的。在同一個系統管理員 PowerShell 貼上：
   <pre><code>@{ UserProfile = $env:USERPROFILE } | ConvertTo-Json | Set-Content -Path C:\MuseBridge\MuseBridgeTray.settings.json -Encoding utf8
 Get-Content C:\MuseBridge\MuseBridgeTray.settings.json</code></pre>
-  第二句會印出檔案內容，應該是 <code>{"UserProfile": "C:\\Users\\&lt;你的帳號&gt;"}</code>（帳號換成你自己的）。<b>不要手打 JSON</b>，<code>ConvertTo-Json</code> 會自己處理反斜線跳脫，手打容易少一個 <code>\</code> 讓檔案壞掉。</li>
+  第二句會印出檔案內容（<code>ConvertTo-Json</code> 印的是多行縮排的 JSON，不是單行），應該長這樣：
+  <pre><code>{
+    "UserProfile": "C:\\Users\\&lt;你的帳號&gt;"
+}</code></pre>（帳號換成你自己的）。<b>不要手打 JSON</b>，<code>ConvertTo-Json</code> 會自己處理反斜線跳脫，手打容易少一個 <code>\</code> 讓檔案壞掉。</li>
 </ol>
 <p><b>成功長這樣：</b>編譯沒有報錯，<code>C:\MuseBridge\MuseBridgeTray.exe</code> 存在，且設定檔 <code>C:\MuseBridge\MuseBridgeTray.settings.json</code> 存在、裡面的 <code>UserProfile</code> 是你的個人目錄。</p>
 <div class="warn"><b>失敗怎麼辦：</b>如果它說找不到 <code>csc.exe</code>，先確認 <code>C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe</code> 是否存在；若缺少 .NET Framework 4.x，請安裝 .NET Framework 4.8 Runtime（或在「開啟或關閉 Windows 功能」啟用 .NET Framework 4.8）再回來。如果編譯報錯說找不到某個參照（reference），檢查上面那一句裡四個 <code>/reference:</code> 後面是不是完整路徑、沒有被截斷或換行切開：整句要一次貼上，不要分段貼。如果複寫時說檔案被鎖住或拒絕存取，表示 Tray 正在執行中：先在工作列右下角對 Tray 圖示按右鍵 →「結束（停止 Jupyter）」，再重跑複寫那一句；如果說權限不足，確認 PowerShell 是以系統管理員身分開的。如果登入前啟動後 Jupyter 密碼登不進，先檢查設定檔還在不在、<code>UserProfile</code> 是不是你的個人目錄；不對或不見了，重跑上面寫設定檔那一句，寫完重開 Tray。</div>
@@ -338,7 +341,10 @@ schtasks /delete /tn "MuseBridge-Watchdog" /f</code></pre></li>
   <pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Allow-Tailnet" -ErrorAction SilentlyContinue
 Remove-NetFirewallRule -DisplayName "MuseBridge-Block-LAN" -ErrorAction SilentlyContinue
 Remove-NetFirewallRule -DisplayName "MuseBridge-Block-Public" -ErrorAction SilentlyContinue</code></pre></li>
-  <li>（選做，想連資料一起清空再刪）刪除資料夾：<code>C:\MuseBridge</code> 和 <code>C:\jupyter-env</code>，再刪掉桌面的「啟動 MuseBridge.bat」；若之後還想重裝，這些資料夾可以保留。</li>
+  <li>（選做，想連資料一起清空再刪）刪除資料夾：在系統管理員 PowerShell 裡跑下面三句：
+  <pre><code>Remove-Item C:\MuseBridge -Recurse -Force
+Remove-Item C:\jupyter-env -Recurse -Force
+Remove-Item (Join-Path ([Environment]::GetFolderPath("Desktop")) "啟動 MuseBridge.bat") -Force -ErrorAction SilentlyContinue</code></pre>若之後還想重裝，這些資料夾可以保留。</li>
   <li>（可選）Tailscale 登出、解除安裝。</li>
 </ol>
 

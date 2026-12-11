@@ -29,6 +29,7 @@ in your own values first). Only the standard library is used, plus
 jupyter/driver.py from this repo.
 """
 import argparse
+import datetime
 import json
 import os
 import platform
@@ -158,7 +159,9 @@ def check_tray():
 
     # Task -Settings: all three tasks must have the battery/timeout
     # settings from step 6 (DisallowStartIfOnBatteries=False,
-    # StopIfGoingOnBatteries=False, ExecutionTimeLimit=00:00:00).
+    # StopIfGoingOnBatteries=False, ExecutionTimeLimit=PT0S).
+    # Get-ScheduledTask returns ExecutionTimeLimit as the ISO-8601
+    # duration string PT0S for TimeSpan.Zero, not 00:00:00.
     # Skipped when a task is missing - that problem is already reported.
     settings_ok = True
     settings_detail = ""
@@ -179,7 +182,7 @@ def check_tray():
             lines = [ln.strip() for ln in (sp.stdout or "").splitlines()
                      if ln.strip()]
             bad = [ln for ln in lines
-                   if not ln.endswith(":False,False,00:00:00")]
+                   if not ln.endswith(":False,False,PT0S")]
             if sp.returncode != 0 or len(lines) != 3 or bad:
                 settings_ok = False
                 settings_detail = ("task -Settings wrong: %s"
@@ -215,6 +218,49 @@ def check_tray():
     if notes:
         detail = "; " + "; ".join(notes)
 
+    # failure_budget.json: the Tray writes it on the FIRST auto-restart
+    # failure (needsAttention stays false until 10 failures in 24h) and
+    # never deletes it afterwards, so mere existence is not a failure.
+    # Only fail when needsAttention is true and the window is fresh.
+    budget_problem = None
+    budget_path = os.path.join(tray_dir, "failure_budget.json")
+    if os.path.exists(budget_path):
+        try:
+            with open(budget_path, "r", encoding="utf-8") as f:
+                budget = json.load(f)
+            stale = False
+            ws = budget.get("windowStartUtc")
+            if ws:
+                try:
+                    s = str(ws).replace("Z", "+00:00")
+                    if "." in s:
+                        # C# "o" format writes 7 fractional digits;
+                        # older Pythons reject them, so drop the fraction
+                        # (sub-second precision is irrelevant to a 24h
+                        # window).
+                        dot = s.index(".")
+                        tz = ""
+                        for j in range(dot + 1, len(s)):
+                            if s[j] in "+-":
+                                tz = s[j:]
+                                break
+                        s = s[:dot] + tz
+                    start = datetime.datetime.fromisoformat(s)
+                    if start.tzinfo is None:
+                        start = start.replace(tzinfo=datetime.timezone.utc)
+                    stale = ((datetime.datetime.now(datetime.timezone.utc)
+                              - start).total_seconds() >= 24 * 3600)
+                except ValueError:
+                    stale = False
+            if budget.get("needsAttention") is True and not stale:
+                budget_problem = (
+                    "failure budget exhausted (%s/%s auto-restart failures "
+                    "in 24h): Tray needs attention - restart Jupyter from "
+                    "the tray to clear it"
+                    % (budget.get("failureCount"), budget.get("budgetLimit")))
+        except Exception:
+            pass
+
     problems = []
     if not running:
         problems.append("MuseBridgeTray process not running")
@@ -236,10 +282,8 @@ def check_tray():
     if hb_problem:
         problems.append(hb_problem
                         + " (Tray may be stuck; check C:\\MuseBridge\\tray.log)")
-    if os.path.exists(os.path.join(tray_dir, "failure_budget.json")):
-        problems.append("failure budget exhausted (failure_budget.json "
-                        "present): Tray needs attention - restart Jupyter "
-                        "from the tray to clear it")
+    if budget_problem:
+        problems.append(budget_problem)
     if not problems:
         segment("Tray", "PASS",
                 "MuseBridgeTray running; tasks: %s (settings ok); firewall "

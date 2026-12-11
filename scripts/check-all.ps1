@@ -146,14 +146,16 @@ try {
 
     # Task -Settings: all three tasks must have the battery/timeout
     # settings from step 6 (DisallowStartIfOnBatteries=False,
-    # StopIfGoingOnBatteries=False, ExecutionTimeLimit=00:00:00).
+    # StopIfGoingOnBatteries=False, ExecutionTimeLimit=PT0S).
+    # Get-ScheduledTask returns ExecutionTimeLimit as the ISO-8601
+    # duration string PT0S for TimeSpan.Zero, not 00:00:00.
     # Skipped when a task is missing - that problem is already reported.
     $settingsOk = $true
     $settingsDetail = ''
     if ($missingTasks.Count -eq 0) {
         try {
             $settingsLines = @(Get-ScheduledTask -TaskName 'MuseBridge-Login','MuseBridge-Boot','MuseBridge-Watchdog' -ErrorAction Stop | ForEach-Object { $_.TaskName + ':' + $_.Settings.DisallowStartIfOnBatteries + ',' + $_.Settings.StopIfGoingOnBatteries + ',' + $_.Settings.ExecutionTimeLimit })
-            $badSettings = @($settingsLines | Where-Object { -not $_.EndsWith(':False,False,00:00:00') })
+            $badSettings = @($settingsLines | Where-Object { -not $_.EndsWith(':False,False,PT0S') })
             if ($settingsLines.Count -ne 3 -or $badSettings.Count -gt 0) {
                 $settingsOk = $false
                 if ($badSettings.Count -gt 0) { $settingsDetail = "task -Settings wrong: $($badSettings -join '; ')" } else { $settingsDetail = 'task -Settings wrong: could not read task settings' }
@@ -183,6 +185,25 @@ try {
     if (Test-Path (Join-Path $trayDir 'user_stopped.flag')) { $notes += 'user stopped flag present' }
     $noteStr = if ($notes) { '; ' + ($notes -join '; ') } else { '' }
 
+    # failure_budget.json: the Tray writes it on the FIRST auto-restart
+    # failure (needsAttention stays false until 10 failures in 24h) and
+    # never deletes it afterwards, so mere existence is not a failure.
+    # Only fail when needsAttention is true and the window is fresh.
+    $budgetProblem = $null
+    $budgetPath = Join-Path $trayDir 'failure_budget.json'
+    if (Test-Path $budgetPath) {
+        try {
+            $budget = Get-Content $budgetPath -Raw | ConvertFrom-Json
+            $windowStart = $null
+            if ($budget.windowStartUtc) { $windowStart = [datetime]$budget.windowStartUtc }
+            $stale = $false
+            if ($windowStart) { $stale = (((Get-Date).ToUniversalTime() - $windowStart.ToUniversalTime()).TotalHours -ge 24) }
+            if ($budget.needsAttention -eq $true -and -not $stale) {
+                $budgetProblem = "failure budget exhausted ($($budget.failureCount)/$($budget.budgetLimit) auto-restart failures in 24h): Tray needs attention - restart Jupyter from the tray to clear it"
+            }
+        } catch { }
+    }
+
     $problems = @()
     if (-not $tray) { $problems += 'MuseBridgeTray process not running' }
     if ($missingTasks.Count -gt 0) { $problems += "scheduled task(s) missing: $($missingTasks -join ', ')" }
@@ -192,7 +213,7 @@ try {
     if (-not $traySettingsOk) { $problems += 'MuseBridgeTray.settings.json missing: C:\MuseBridge (re-run install-steps.md step 5 to rewrite it)' }
     if (-not $settingsOk) { $problems += "$settingsDetail (re-run install-steps.md step 6 for that task)" }
     if ($hbProblem) { $problems += "$hbProblem (Tray may be stuck; check C:\MuseBridge\tray.log)" }
-    if (Test-Path (Join-Path $trayDir 'failure_budget.json')) { $problems += 'failure budget exhausted (failure_budget.json present): Tray needs attention - restart Jupyter from the tray to clear it' }
+    if ($budgetProblem) { $problems += $budgetProblem }
     if ($problems.Count -eq 0) {
         Write-Segment 'Tray' 'PASS' ("MuseBridgeTray running (PID $(($tray | Select-Object -First 1).Id)); scheduled tasks: $($foundTasks -join ', ') (settings ok); firewall rules: $($fwRules -join ', '); venv executables ok; Tray files ok; heartbeat fresh ($([int]$hbAge) s)$noteStr")
     } else {

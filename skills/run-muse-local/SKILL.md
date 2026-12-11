@@ -12,7 +12,7 @@ Muse 要在使用者自己的 Windows 電腦上工作時用，例如「在電腦
 
 ## 怎麼連
 
-- PC 上的 JupyterLab 經 Tailscale 連線，`<tailscale-ip>:8888`（8889 備援），根目錄是整顆 `C:\`。
+- PC 上的 JupyterLab 經 Tailscale 連線，`<tailscale-ip>:8888`（8889 只是手動備用埠，不是自動備援），根目錄是整顆 `C:\`。
 - 用 `driver.py` 登入；密碼每次讀本機檔案，不另存。
 - 直接 `curl`／`ping` tailnet IP 一律失敗，那是假訊號，證明不了什麼；**唯一的連通測試是用 `driver.py` 登入**，登入成功就是通了。補充說明「執行環境的 proxy」是什麼意思：`driver.py` 會讀執行環境的 `HTTPS_PROXY` 環境變數；只有當 proxy 主機名稱是已知的執行環境 egress proxy（`hatch-egress-proxy`）時，才會把連接埠改成 `3130`，其他自訂 proxy 一律原樣使用；沒有設 `HTTPS_PROXY` 時連線就直接走，不經 proxy。proxy 只是 driver 內部的連線方式，不是另一種測試。
 
