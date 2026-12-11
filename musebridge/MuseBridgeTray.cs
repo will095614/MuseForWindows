@@ -2145,6 +2145,9 @@ namespace MuseBridgeTray
 
         void OnTickInner()
         {
+            // ExitApp stops the timer, but a WM_TIMER already queued
+            // could still run once afterwards; do not start anything.
+            if (exiting) return;
             tick++;
             if (tick % 3 == 0) Core.WriteHeartbeat();
 

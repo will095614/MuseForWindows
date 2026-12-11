@@ -156,22 +156,14 @@ def _opener(cj):
     handlers = [urllib.request.HTTPCookieProcessor(cj)]
     proxy = _proxy_url()
     if proxy:
-        host = urllib.parse.urlparse(
-            proxy if "://" in proxy else "//" + proxy
-        ).hostname
-        if host == _RUNTIME_PROXY_HOST:
-            # Runtime proxy: explicit mapping (it is the only proxy this
-            # machine is meant to use for the tailnet).
-            handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
-        else:
-            # Custom proxy: map both schemes to it. The driver only
-            # reads HTTPS_PROXY, and its targets are http://, so a bare
-            # ProxyHandler() (which only has an https entry) would
-            # bypass the proxy entirely. An explicit dict is safe here:
-            # CPython's ProxyHandler.proxy_open still calls
-            # proxy_bypass(), so NO_PROXY entries are honored.
-            handlers.append(urllib.request.ProxyHandler(
-                {"http": proxy, "https": proxy}))
+        # Map both schemes to the proxy. The driver only reads
+        # HTTPS_PROXY, and its targets are http://, so a bare
+        # ProxyHandler() (which only has an https entry) would bypass
+        # the proxy entirely. An explicit dict is safe here: CPython's
+        # ProxyHandler.proxy_open still calls proxy_bypass(), so
+        # NO_PROXY entries are honored.
+        handlers.append(urllib.request.ProxyHandler(
+            {"http": proxy, "https": proxy}))
     return urllib.request.build_opener(*handlers)
 
 
