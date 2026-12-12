@@ -1,5 +1,7 @@
 # MuseForWindows
 
+*使用 Muse、Gemini 4 Neon xhigh、Orchestrator Neon 編程整理*
+
 > **請先到你的 Windows 電腦前面再開始；手機只能看說明，不能安裝。**
 
 ## 這是什麼（先看這 5 行就好）
