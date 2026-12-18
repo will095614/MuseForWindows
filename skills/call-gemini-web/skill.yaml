@@ -1,0 +1,5 @@
+name: "call-gemini-web"
+title: "Call Gemini Web"
+description: "Dispatch tasks to web Gemini: first ask for the model/thinking level (list Hydrogen/Neon and Low/Medium/High for the user to pick if not already specified; Carbon is behind a paywall and not selectable), dispatch in the cloud browser (fetching local PC images via Jupyter first when needed), confirm the selectors match every time, use a 5-minute built-in check loop for long tasks, and handle quota limits or stalls without switching channels silently."
+category: "Work and knowledge"
+include_in_prompt: true

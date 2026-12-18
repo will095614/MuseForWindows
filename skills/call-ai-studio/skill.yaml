@@ -1,0 +1,5 @@
+name: "call-ai-studio"
+title: "Call AI Studio"
+description: "Dispatch text-only chat tasks to AI Studio Playground: first ask for the mainstream Gemini LLM model and thinking level (skip if already specified), open Playground and confirm free quota (No API key selected), check System instructions (write the chat-only default only if empty; ask before overwriting existing custom content), then send the task, use a 5-minute built-in check loop for long tasks, and verify completion."
+category: "Work and knowledge"
+include_in_prompt: true

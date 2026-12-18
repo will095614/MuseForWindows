@@ -1,0 +1,5 @@
+name: "call-init"
+title: "Call Init"
+description: "Initialize all call skills: configure and test the three dispatch channels (agy, web Gemini, AI Studio Playground) in order, clearing all login walls and permission prompts upfront (credentials entered via chat password card, Muse signs in to the cloud browser using them, user assists with 2-step verification (2FA)), verify agy with agy --version / agy models (without dispatching a task or consuming quota), check AI Studio Playground System instructions (write chat-only default only if empty; ask before overwriting existing custom content), verify web Gemini and AI Studio each with a minimal foreground test message, and report status channel by channel so later dispatches never stall on sign-in."
+category: "Work and knowledge"
+include_in_prompt: true
