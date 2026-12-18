@@ -1,5 +1,5 @@
 name: "fix-bridge"
 title: "Fix Bridge"
-description: "Diagnose and fix Windows connectivity (Tailscale including 180-day key expiry, Jupyter, Tray, kernel count, agy CLI) using check-all and a single Check → Fix → Re-verify workflow, and direct first-time or new-PC installation to docs/setup-muse-local.md inside one MuseForWindows folder."
+description: "Diagnose and fix Windows connectivity (Tailscale including 180-day key expiry, Jupyter, Tray, kernel count, agy CLI) using check-all and a single Check → Fix → Re-verify workflow (running all remote PC checks and repairs strictly headless with no visible PowerShell windows), and direct first-time or new-PC installation to docs/setup-muse-local.md inside one MuseForWindows folder."
 category: "Work and knowledge"
 include_in_prompt: true

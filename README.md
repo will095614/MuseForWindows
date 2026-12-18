@@ -9,7 +9,7 @@
 MuseForWindows lets your cloud Muse securely connect to a local JupyterLab instance on your Windows PC over Tailscale so it can read/write files, run commands, and help you automate work on your machine.
 
 - **Single channel:** Muse connects only to JupyterLab on your Windows PC over an encrypted Tailscale tunnel.
-- **Direct local work:** Small scripts, file edits, and shell commands are run directly by Muse through local Jupyter without burning separate coding quotas.
+- **Direct local work:** Small scripts, file edits, and shell commands are run directly and **headless** by Muse through local Jupyter without popping up PowerShell windows on your desktop or burning separate coding quotas.
 - **Separate AI quota pools:** Hard coding tasks can be dispatched to local `agy -p`, simple/vision questions to web Gemini, and pure text conversations to AI Studio Playground—never mixed together.
 - **Setup takes ~20–30 minutes at your Windows PC:** A phone can only view instructions and cannot perform installation.
 

@@ -51,7 +51,7 @@ Do not route through agy what can be done directly. Each dispatch carries ~16,00
    ```
    -p 'Read _prompt.md in <workspace-path> and follow it exactly.'
    ```
-5. **Launch the PowerShell wrapper via WMI**: Start a PowerShell wrapper via WMI `Win32_Process Create` to run agy; the wrapper writes an EXIT status file to report completion. **Always dispatch with a hidden window (`-WindowStyle Hidden`)**: if a visible PowerShell window is closed by the user, the entire dispatch is interrupted and logs will not be written.
+5. **Launch the PowerShell wrapper via WMI (strictly headless)**: Start the PowerShell wrapper via WMI `Win32_Process Create` passing **both** `Win32_ProcessStartup` (`ShowWindow = [uint16]0`) **and** `-WindowStyle Hidden` (and `CREATE_NO_WINDOW` for any kernel helper commands checking PID/log/`taskkill`). Passing both avoids flashing PowerShell windows that disrupt the user's desktop and prevents accidental closing from aborting the dispatch.
 6. **Monitor progress and clear timer on completion**: For regular/long dispatches, set up Muse's built-in recurring timer (default every 5 minutes) to check PID status, log tail, and the EXIT file and send detailed progress reports to the user; **clear/cancel the built-in timer as soon as the task ends (succeeds, fails, or is killed)**. For simple test or short tasks, do not set a timer—handle them in foreground directly.
 7. **Read the EXIT file to verify**: After dispatch finishes, read the EXIT status file (decoding with `utf-8-sig` or stripping BOM) to confirm success or failure.
 8. **Report evidence**: Include evidence such as PID/commit/bytes when reporting; do not just say "Done".
@@ -78,8 +78,9 @@ Get-Date -Format 'yyyy-MM-ddTHH:mm:sszzz' | Out-File -FilePath '<workspace-path>
 ```
 
 ```powershell
-# Launch hidden via WMI and capture the wrapper PID:
-$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "<workspace-path>\_agy_wrapper.ps1"' }
+# Launch headless via WMI (ShowWindow=0 prevents even a brief PowerShell flash) and capture the wrapper PID:
+$si = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
+$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "<workspace-path>\_agy_wrapper.ps1"'; ProcessStartupInformation = $si }
 # Confirm $res.ReturnValue -eq 0 and verify $res.ProcessId exists via Get-Process -Id $res.ProcessId
 ```
 
@@ -98,7 +99,7 @@ $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @
 
 - Do not pass a multiline prompt directly to `-p`.
 - Do not pass the prompt via stdin.
-- Do not dispatch with a visible window.
+- Do not dispatch or run local helper commands with a visible PowerShell/console window (always pass `ShowWindow = 0` + `-WindowStyle Hidden` for WMI, and `CREATE_NO_WINDOW` for kernel subprocesses).
 - Do not dispatch before the user has confirmed the complete list.
 - Do not apply web Gemini's 3 tiers (Low/Medium/High) or AI Studio's 4 tiers to agy `-p`, and do not ask separately for agy `-p`'s thinking level (there is no separate option).
 
@@ -123,6 +124,6 @@ agy's login credentials are cached on the Windows PC; once expired, dispatches w
 
 - Asked for the model/tier before dispatching (or confirmed the user already directly specified one for this task), listing the options directly when asking, without copying web Gemini's 3 tiers or AI Studio's 4 tiers.
 - Wrote the prompt to a prompt file and used single-line `-p` to tell agy to read it, without passing a multiline prompt directly.
-- The WMI wrapper includes `-WindowStyle Hidden` and no visible window pops up.
+- The WMI wrapper uses both `ShowWindow = 0` and `-WindowStyle Hidden`, and all helper commands run headless with zero visible PowerShell windows popped up.
 - Read the EXIT status file after dispatching and reported PID/commit/bytes evidence.
-- Smoke test: asking for model/tier with options listed directly, hidden window, and EXIT file + evidence -- all three must pass for the dispatch procedure to be verified.
+- Smoke test: asking for model/tier with options listed directly, headless execution (no visible window), and EXIT file + evidence -- all three must pass for the dispatch procedure to be verified.

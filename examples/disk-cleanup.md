@@ -10,6 +10,7 @@
 
 ## Steps / rules / outputs
 
+0. **Run everything headless:** Execute all inspection and cleanup commands strictly headless via local Jupyter (prefer pure Python stdlib; pass `creationflags=subprocess.CREATE_NO_WINDOW` if spawning any subprocess) so PowerShell/console windows never flash on the user's desktop.
 1. First, list the target files and their sizes in read-only mode, and confirm the list is accurate.
 2. Only delete files confirmed to be unneeded (such as temp files or expired logs).
 3. Do not delete system files, files currently in use, or files whose purpose is uncertain.

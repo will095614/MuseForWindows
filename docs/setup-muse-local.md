@@ -122,6 +122,27 @@ Follow this section **after installation is complete** whenever Muse needs to wo
 - Connection config file (`jupyter/config.json`, containing `<tailscale-ip>` and port) and local password file path (no plaintext password).
 - Muse's own runtime environment must have `websocket-client` installed (`pip install websocket-client`); otherwise `JupyterKernel()` in `jupyter/kernel.py` raises `ModuleNotFoundError` (see [docs/jupyter.md](jupyter.md)).
 
+### Headless-only execution rule (no visible PowerShell windows)
+
+**All** local work that Muse runs on the user's Windows PC—short kernel commands, file/system checks, diagnostics, repairs, WMI long tasks, and `agy -p` dispatches—must run strictly **headless / hidden**. Repeatedly flashing PowerShell or console windows disrupts the user's desktop experience (and manually closing a visible window aborts the running command).
+
+- **Inside Jupyter kernels (short tasks, checks, repairs):**
+  - Prefer pure Python stdlib (`os`, `pathlib`, `shutil`, `json`, etc.) whenever possible so no console child process is created.
+  - Whenever spawning any external process (`powershell.exe`, `cmd.exe`, `git`, `agy`, `tailscale`, `taskkill`, `schtasks`, `sc`, etc.) via Python `subprocess`, **always** pass `creationflags=subprocess.CREATE_NO_WINDOW` (and `-NoProfile -WindowStyle Hidden` when calling `powershell.exe`):
+    ```python
+    import subprocess
+    subprocess.run(
+        ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", "..."],
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        capture_output=True,
+        text=True,
+    )
+    ```
+  - Never call `os.system()` or `Start-Process` without `-WindowStyle Hidden`.
+- **Detached WMI launches (`Win32_Process Create`):**
+  - Always pass **both** `Win32_ProcessStartup` (`ShowWindow = [uint16]0`) **and** `-WindowStyle Hidden` on `powershell.exe`. Passing `-WindowStyle Hidden` alone still flashes a brief PowerShell window at startup, whereas `ShowWindow = 0` keeps the process hidden from frame 0.
+- *(Only manual setup steps or interactive CLI sign-in commands run directly by the user appear in the user's own terminal.)*
+
 ### Connection and RootDir
 
 - JupyterLab on the PC connects over Tailscale at `<tailscale-ip>:8888` (`8889` is only a manual backup port, not an automatic fallback).
@@ -132,9 +153,10 @@ Follow this section **after installation is complete** whenever Muse needs to wo
 ### Running tasks and periodic progress monitoring
 
 - **Short tasks / quick tests** (finish quickly, do not need to outlive the kernel): run directly inside the kernel as a **foreground priority task** without creating a recurring timer.
-- **Long tasks** (take a long time or need to keep running in the background): launch via WMI `Win32_Process Create` using the repo's built-in `jupyter/wmi-run.ps1` (pass `-WindowStyle Hidden` when launching PowerShell, and pass `-Command`, `-LogFile`, `-StatusFile`, and `-Wait` with the script itself launched detached via WMI; default `-TimeoutMinutes 120`, writes UTF-8 without BOM to `wmi-task-status.json`). Without `-Wait`, `wmi-task-status.json` stays on `running` forever without `finished_at_utc` or `exit_code`.
+- **Long tasks** (take a long time or need to keep running in the background): launch via WMI `Win32_Process Create` using the repo's built-in `jupyter/wmi-run.ps1` (pass both `Win32_ProcessStartup` with `ShowWindow = [uint16]0` and `-WindowStyle Hidden` on PowerShell so no window flashes, and pass `-Command`, `-LogFile`, `-StatusFile`, and `-Wait` with the script itself launched detached via WMI; default `-TimeoutMinutes 120`, writes UTF-8 without BOM to `wmi-task-status.json`). Without `-Wait`, `wmi-task-status.json` stays on `running` forever without `finished_at_utc` or `exit_code`.
   ```powershell
-  $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "<MuseForWindows>\jupyter\wmi-run.ps1" -Command "python <work-path>\job.py" -LogFile "<work-path>\job.log" -StatusFile "<work-path>\wmi-task-status.json" -Wait' }
+  $si = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
+  $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "<MuseForWindows>\jupyter\wmi-run.ps1" -Command "python <work-path>\job.py" -LogFile "<work-path>\job.log" -StatusFile "<work-path>\wmi-task-status.json" -Wait'; ProcessStartupInformation = $si }
   # Confirm $res.ReturnValue -eq 0; monitor <work-path>\wmi-task-status.json (PID + started_at_utc + exit_code)
   ```
 - **Periodic progress monitoring rule:** For any WMI long task, set up **Muse's built-in recurring timer / scheduled loop (default: every 5 minutes)** to read the status file / log tail, verify PID liveness, and send detailed progress reports to the user. **Clear / cancel Muse's built-in timer immediately when the task finishes, fails, or is killed.**
@@ -184,4 +206,4 @@ If a WMI long task exceeds its expected duration / hangs:
 ## Self-check / acceptance
 
 - **Setup (Part 1):** Confirmed user is at the Windows PC, kept all files inside one top-level `MuseForWindows` folder (`C:\MuseForWindows` or `%USERPROFILE%\MuseForWindows`), guided Steps 1–10 via [docs/install-steps.md](install-steps.md), completed text-file password handoff without pasting secrets in chat, disabled Tailscale 180-day key expiry on both devices, verified `scripts/check-all.ps1` printed `Result: PASS`, and **asked the user whether to run `call-init` and/or `fix-bridge` without running them automatically**.
-- **Daily local operations (Part 2):** Task result reported and kernel count checked (previewed with `--dry-run` and cleaned with `--i-confirm-long-tasks-are-wmi` if needed); long WMI tasks have a status file (`wmi-task-status.json` with PID / start / end / `exit_code`), used Muse's 5-minute built-in check loop with detailed progress reports, and cleared the timer on completion/kill; short tasks ran in foreground without a timer; if `RootDir` was narrowed, informed the user that Muse's reach is shortened to that directory; watchdog pause files written only inside `<MuseForWindows>\MuseBridge\Tray\`.
+- **Daily local operations (Part 2):** All local commands and WMI launches ran strictly headless (`CREATE_NO_WINDOW` / `ShowWindow = 0` + `-WindowStyle Hidden`) without popping up PowerShell/console windows; task result reported and kernel count checked (previewed with `--dry-run` and cleaned with `--i-confirm-long-tasks-are-wmi` if needed); long WMI tasks have a status file (`wmi-task-status.json` with PID / start / end / `exit_code`), used Muse's 5-minute built-in check loop with detailed progress reports, and cleared the timer on completion/kill; short tasks ran in foreground without a timer; if `RootDir` was narrowed, informed the user that Muse's reach is shortened to that directory; watchdog pause files written only inside `<MuseForWindows>\MuseBridge\Tray\`.

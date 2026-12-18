@@ -42,7 +42,7 @@ Use this only for difficult coding tasks that Muse cannot handle directly via lo
    `-p 'Read _prompt.md in <workspace-path> and follow it exactly.'`
    - Passing a multiline prompt to `-p` fails (exit 2), and stdin does not work either—do not try them.
    - CLI and IDE conversations are stored separately, so `--conversation <IDE id>` returns `not_found`; instructions meant for the IDE agent must be pasted by the user themselves—do not fake it with `-p`.
-3. Before dispatching, clear any old EXIT status file (delete it or rename it as a backup), then launch a hidden-window PowerShell wrapper via WMI (`-WindowStyle Hidden -ExecutionPolicy Bypass`) to run `agy`:
+3. Before dispatching, clear any old EXIT status file (delete it or rename it as a backup), then launch a strictly headless PowerShell wrapper via WMI (`ShowWindow = [uint16]0` + `-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass`) to run `agy`:
    ```powershell
    # _agy_wrapper.ps1: run agy -p, write log and EXIT status file
    $ErrorActionPreference = 'Continue'
@@ -60,12 +60,13 @@ Use this only for difficult coding tasks that Muse cannot handle directly via lo
    Get-Date -Format 'yyyy-MM-ddTHH:mm:sszzz' | Out-File -FilePath '<workspace-path>\EXIT-<task>.txt' -Encoding utf8 -Append
    ```
    ```powershell
-   # Launch hidden via WMI and capture the wrapper PID:
-   $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "<workspace-path>\_agy_wrapper.ps1"' }
+   # Launch headless via WMI (ShowWindow=0 prevents even a brief PowerShell flash) and capture the wrapper PID:
+   $si = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly
+   $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "<workspace-path>\_agy_wrapper.ps1"'; ProcessStartupInformation = $si }
    # Confirm $res.ReturnValue -eq 0 and verify $res.ProcessId exists via Get-Process -Id $res.ProcessId
    ```
    - Call `%LOCALAPPDATA%\agy\bin\agy.exe` (`Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'`) directly so an already-running Jupyter/WMI process never fails due to a stale `PATH`.
-   - Always use `-WindowStyle Hidden`: if a visible PowerShell window is closed, the dispatched run is aborted and the log cannot be written.
+   - Always use both `Win32_ProcessStartup` (`ShowWindow = [uint16]0`) and `-WindowStyle Hidden` (plus `creationflags=subprocess.CREATE_NO_WINDOW` for any kernel helper commands such as checking PID or `taskkill`): popping up visible PowerShell windows disrupts the user's desktop, and closing a visible window aborts the dispatched run before logs are written.
    - After launching, verify that the wrapper's PID actually exists (for example, check with `Get-Process -Id <PID>`) before waiting. If WMI returns a PID but the process does not exist, the launch failed—do not wait for an EXIT file that will never appear.
    - **UTF-8 BOM warning:** Windows PowerShell 5.1's `Out-File -Encoding utf8` writes a UTF-8 BOM (`\xef\xbb\xbf`). Any script or command reading `EXIT-<task>.txt` must decode with `utf-8-sig` (or strip `\ufeff`) before matching `RC=0`, rather than comparing the start of the raw string directly.
    - Alternative built-in tool: you can launch `agy` with `jupyter/wmi-run.ps1 -Wait` (detached itself via WMI) and verify `exit_code` in `wmi-task-status.json`. Choose one approach or the other; do not mix them during verification. (See `docs/call-agy.md` for full wrapper details.)
@@ -104,7 +105,7 @@ agy's sign-in credentials are stored in a cache on the Windows PC. Once expired,
 ## Self-check / acceptance
 
 - Asked for the model/tier with all options from `agy models` listed directly before dispatching (or confirmed the user already specified it for this run).
-- Waited for user confirmation of the complete task list, verified `_prompt.md` exists with `Length > 0`, used single-line `-p`, and launched with `-WindowStyle Hidden`.
+- Waited for user confirmation of the complete task list, verified `_prompt.md` exists with `Length > 0`, used single-line `-p`, and launched strictly headless (`ShowWindow = 0` + `-WindowStyle Hidden`, and `CREATE_NO_WINDOW` for helper commands).
 - Set up Muse's 5-minute built-in recurring timer for regular/long tasks, sent detailed progress reports, and cleared the timer upon completion/failure/kill (or handled short tasks in foreground without a timer).
 - Read `EXIT-<task>.txt` using `utf-8-sig` / BOM stripping, confirmed `RC=0` (and confirmed old EXIT files were cleared beforehand), and reported PID / commit (if committed) / bytes evidence.
 - If RC is not 0, there is no EXIT file, or the log is empty, reported failure with the log tail—never claimed success.

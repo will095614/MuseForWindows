@@ -1,5 +1,5 @@
 name: "call-agy"
 title: "Call Agy"
-description: "Dispatch coding tasks to agy (Antigravity CLI): first ask for the model/tier (list all agy models options directly if not specified; never add --effort) and confirm the complete task list, write a prompt file and launch a hidden-window WMI wrapper, monitor long tasks with a 5-minute built-in check loop (clear when done; run short tasks in foreground), and run BOM-safe EXIT file acceptance checks with PID/commit/bytes evidence."
+description: "Dispatch coding tasks to agy (Antigravity CLI): first ask for the model/tier (list all agy models options directly if not specified; never add --effort) and confirm the complete task list, write a prompt file and launch a headless WMI wrapper (ShowWindow=0 + -WindowStyle Hidden, zero PowerShell pop-ups), monitor long tasks with a 5-minute built-in check loop (clear when done; run short tasks in foreground), and run BOM-safe EXIT file acceptance checks with PID/commit/bytes evidence."
 category: "Work and knowledge"
 include_in_prompt: true

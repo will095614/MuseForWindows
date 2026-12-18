@@ -25,7 +25,7 @@ This document explains which tasks go to which quota pool, the decision tree, an
 Task arrives
   │
   ├─ Can Muse do it directly? (task breakdown, verification, reporting, or local work: small scripts, commands, local file I/O)
-  │     → Yes, do it directly (local work follows docs/setup-muse-local.md: short tasks in kernel, long tasks via WMI + status file).
+  │     → Yes, do it directly (local work follows docs/setup-muse-local.md: always headless/no PowerShell pop-ups via `CREATE_NO_WINDOW` or `ShowWindow = 0`; short tasks in kernel, long tasks via WMI + status file).
   │       Do not dispatch a task, do not ask for a tier, and do not proactively suggest or push dispatching to agy. Dispatching is not the default.
   │
   ├─ Hard coding (large refactors, complex logic, batch tasks) that Muse cannot do directly? → agy -p (see call-agy.md)
@@ -59,7 +59,7 @@ Verify each item before dispatching; if anything is missing, stop and ask instea
 1. Which quota pool does the task belong to? (Determine via the decision tree.)
 2. Has the user already directly specified a model/tier for this task? Skip if already specified; otherwise ask first, **listing the options directly when asking**, and wait for an answer before dispatching. Web Gemini: model (Hydrogen / Neon) + thinking level (Low / Medium / High); agy: full model/tier options from `agy models`; AI Studio: mainstream Gemini LLM chat models + thinking level (Low / Medium / High / Extra High).
 3. Do the model and thinking level tiers match the right platform's system? (Web Gemini's 3 tiers and AI Studio's 4 tiers must not be applied to agy, and vice versa.)
-4. agy dispatch: Has the user confirmed the complete list? Is the prompt file written? Are you using single-line `-p` with a hidden-window WMI wrapper?
+4. agy dispatch: Has the user confirmed the complete list? Is the prompt file written? Are you using single-line `-p` with a headless WMI wrapper (`ShowWindow = 0` + `-WindowStyle Hidden`)?
 5. Web Gemini dispatch: Do the UI selectors match the chosen model + thinking level? (New chats reset them, so check again before every dispatch.) If an image is on the PC, has it been transferred via local Jupyter first?
 6. AI Studio dispatch: Is the API key status "No API key selected" (free quota)? Do the model and thinking level match what was chosen? Is System instructions checked on Playground (written directly only when empty; asked user before overwriting any existing custom text)?
 
@@ -85,7 +85,7 @@ Login state for web Gemini and AI Studio is stored in the cloud browser's profil
 ## Self-check / acceptance
 
 - Can explain the division across the four pools and the decision tree, and determine which pool a new task belongs to.
-- Local work runs directly via local Jupyter first (see [docs/setup-muse-local.md](setup-muse-local.md)); only hard coding that Muse cannot do directly itself goes to agy. Never dispatch to agy first and ask for the tier afterward.
+- Local work runs directly via local Jupyter first (see [docs/setup-muse-local.md](setup-muse-local.md)), strictly headless without flashing visible PowerShell/console windows; only hard coding that Muse cannot do directly itself goes to agy. Never dispatch to agy first and ask for the tier afterward.
 - Can explain the differences in tiers across the three dispatch platforms and does not apply web Gemini's 3 tiers (Low/Medium/High) or AI Studio's 4 tiers to agy; asks for the model/tier before dispatching on all three platforms, listing the options directly when asking (unless already directly specified by the user for that task).
 - Checks off every item on the pre-dispatch checklist before dispatching; when the user has not specified a model/tier, asks first with options listed directly before dispatching (web Gemini: model + thinking level; agy: full `agy models` options; AI Studio: mainstream Gemini LLM chat models + thinking level).
 - Confirmed free quota ("No API key selected") and checked System instructions on Playground (write directly only if empty; ask before overwriting custom content) before dispatching to AI Studio, and did not select/link a paid key.

@@ -22,6 +22,7 @@ This document explains how to use local Jupyter: driver/kernel, ports, kernel cl
 
 - Each `JupyterKernel()` creates a new kernel. Call `close()` (or use `with JupyterKernel() as k:`) to delete it when done; any unclosed or interrupted kernels remain on the server until swept with `cleanup-kernels.py`.
 - Run short tasks directly in a kernel; use WMI for long tasks (see the next section) so long tasks do not tie up kernels.
+- **Headless-only execution inside kernels:** All local commands executed via Jupyter kernels must run headless without popping up PowerShell/console windows—prefer pure Python stdlib (`os`, `pathlib`, `shutil`, etc.), always pass `creationflags=subprocess.CREATE_NO_WINDOW` (plus `-NoProfile -WindowStyle Hidden` for PowerShell) on any `subprocess` call, and never use `os.system()`.
 
 ### Kernel cleanup
 
@@ -35,7 +36,7 @@ This document explains how to use local Jupyter: driver/kernel, ports, kernel cl
 ### WMI long tasks
 
 - Launch long tasks using WMI `Win32_Process Create`, decoupled from kernels so kernel cleanup will not kill them.
-- Tool: `jupyter/wmi-run.ps1`, which starts a long task and writes a status file (PID / start time; end time and `exit_code` are written only when `-Wait` is passed, and since `-Wait` blocks the caller, launch `wmi-run.ps1 -Wait` itself detached via WMI; default `-TimeoutMinutes 120`, UTF-8 without BOM).
+- Tool: `jupyter/wmi-run.ps1`, which starts a long task and writes a status file (PID / start time; end time and `exit_code` are written only when `-Wait` is passed, and since `-Wait` blocks the caller, launch `wmi-run.ps1 -Wait` itself detached via WMI passing both `Win32_ProcessStartup` `ShowWindow = [uint16]0` and `-WindowStyle Hidden`—and `wmi-run.ps1` sets `ShowWindow = 0` for its child so zero PowerShell windows flash on the user's desktop; default `-TimeoutMinutes 120`, UTF-8 without BOM).
 - Monitor long WMI tasks using Muse's built-in 5-minute recurring check loop (sending detailed progress reports and clearing the timer as soon as the task ends), verify PID + `started_at_utc` match to avoid PID-recycling bugs, and kill hung WMI trees with `taskkill /PID <PID> /T /F`.
 
 ### Passwords
@@ -48,4 +49,5 @@ This document explains how to use local Jupyter: driver/kernel, ports, kernel cl
 - The driver can log in to `<tailscale-ip>:8888` (try 8889 only if Tray's `Port` setting was changed to 8889, and update firewall rules to match) and run commands after login.
 - Kernel count stays within a reasonable range; after cleaning up idle kernels, the service remains healthy with no HTTP 500 errors.
 - Long tasks run via WMI + status file and survive kernel cleanup (verification: kernel cleanup does not interrupt WMI long tasks).
+- All local kernel commands and WMI launches ran strictly headless (`CREATE_NO_WINDOW` / `ShowWindow = 0` + `-WindowStyle Hidden`) with zero visible PowerShell or console windows popped up.
 - Neither passwords nor IPs appear in any file in the repo.

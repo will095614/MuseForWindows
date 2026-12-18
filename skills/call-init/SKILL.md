@@ -18,7 +18,7 @@ Go through all three dispatch channels in order. For each channel, follow the cy
 
 ### 1. agy (local CLI)
 
-1. Run `agy --version` and `agy models` on the PC via local Jupyter.
+1. Run `agy --version` and `agy models` strictly headless on the PC via local Jupyter (`subprocess` with `creationflags=subprocess.CREATE_NO_WINDOW`, no visible PowerShell/console pop-ups).
 2. If both produce normal output and the model list can be read, this channel passes.
 3. If the `agy` command is not found: install Antigravity CLI according to Prerequisites / inputs in `docs/install-steps.md`, then re-test. Note that right after installation, an already-running Jupyter process inherits the old PATH and may still fail to find `agy`; in that case, run it via its full path `%LOCALAPPDATA%\agy\bin\agy.exe` or restart Tray / Jupyter and re-test instead of assuming the install failed.
 4. If it reports sign-in expired / invalid credentials: stop and ask the user to run `agy` interactively on the PC to sign in again (see credential expiration recovery in `docs/call-agy.md`), then re-test `agy models` once sign-in finishes.
@@ -64,6 +64,7 @@ If any channel fails, state clearly which one, which step it is stuck on, and wh
 - Do not ask for model/tier or consume regular task quota during the initialization test: one minimal message is enough. When actually dispatching tasks later, follow each call skill's rules for asking and set up Muse's built-in 5-minute recurring check loop for regular/long tasks (short test messages here run in foreground without a timer).
 - Do not change the user's default model or thinking level just for testing. System instructions on the AI Studio Playground page may only be written directly when empty; if custom instructions already exist, ask the user before overwriting.
 - In AI Studio, never select or link a paid key or select a paid project; stop and report as soon as you see Link a paid API key / Set up billing.
+- All local checks Muse executes on the Windows PC (such as `agy --version` / `agy models`) must run strictly headless (`creationflags=subprocess.CREATE_NO_WINDOW` and `-NoProfile -WindowStyle Hidden` if PowerShell is invoked) so no console window flashes on the user's screen.
 - If a later dispatch still stalls on sign-in: it is usually because sign-in expired—follow the login-expiration checklist in `docs/quota-routing.md`, or re-run this skill.
 
 ## Self-check / acceptance
