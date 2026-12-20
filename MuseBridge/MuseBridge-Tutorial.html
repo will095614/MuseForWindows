@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MuseBridge Tutorial</title>
+<style>
+  body { font-family: "Microsoft JhengHei", "PingFang TC", sans-serif; max-width: 820px; margin: 0 auto; padding: 32px 20px 64px; line-height: 1.75; color: #1f2430; }
+  h1 { font-size: 28px; border-bottom: 3px solid #5b8def; padding-bottom: 10px; }
+  h2 { font-size: 21px; margin-top: 40px; color: #274b8f; }
+  h3 { font-size: 17px; margin-top: 26px; }
+  code { background: #eef1f6; padding: 2px 6px; border-radius: 4px; font-family: Consolas, monospace; font-size: 0.92em; }
+  pre { background: #141a26; color: #d6e2ff; padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: 14px; line-height: 1.6; }
+  pre code { background: none; padding: 0; color: inherit; }
+  .tag { display: inline-block; font-size: 12px; font-weight: bold; padding: 1px 8px; border-radius: 20px; margin-left: 6px; vertical-align: middle; }
+  .tag-manual { background: #fff3cd; color: #7a5b00; }
+  .tag-auto { background: #d4edda; color: #155724; }
+  .warn { background: #fff8e6; border-left: 4px solid #e6a700; padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  .danger { background: #fdecea; border-left: 4px solid #d93025; padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  .ok { background: #eaf6ec; border-left: 4px solid #2e7d32; padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+  th, td { border: 1px solid #d5dae3; padding: 8px 10px; text-align: left; font-size: 14px; }
+  th { background: #eef1f6; }
+  ol li, ul li { margin-bottom: 8px; }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; margin-right: 4px; }
+  .dot-green { background: #2ecc71; } .dot-gold { background: #f1c40f; }
+  .dot-red { background: #e74c3c; } .dot-gray { background: #888; }
+  .footer { margin-top: 48px; color: #888; font-size: 13px; border-top: 1px solid #ddd; padding-top: 12px; }
+</style>
+</head>
+<body>
+
+<div class="danger"><b>Go to your Windows PC before you start; your phone can only display this guide and cannot run the installation.</b><br>
+Every step in this tutorial must be done on your Windows PC. The Muse mobile app or web Muse can read the instructions and answer questions for you, but it cannot install this for you.</div>
+
+<h1>MuseBridge Tutorial</h1>
+<p>Let your Muse connect to a personal JupyterLab instance on your Windows PC to read and write files and run code. The overall flow is: <b>Tailscale (secure connection) → JupyterLab (server on your PC) → Tray (auto-start background service)</b>.</p>
+
+<div class="warn"><b>Upfront disclosure: how much access does this give Muse?</b><br>
+During setup you choose between <b>Full mode</b> (original design) and <b>Sandbox mode</b> (a reduced-privilege subset). In <b>Full mode</b>, the Step 6 scheduled tasks launch Tray and Jupyter with <b>administrator privileges (Highest)</b> and Jupyter's default root is <b>your entire C: drive</b> (you can narrow <code>RootDir</code> in <code>&lt;MuseForWindows&gt;\MuseBridge\Tray\MuseBridgeTray.settings.json</code> to your user folder such as <code>"RootDir": "C:\\Users\\&lt;your-username&gt;"</code>, which limits Jupyter's file browser and Contents API to that folder, though kernel code still runs with Windows process permissions). In <b>Sandbox mode</b>, the Step 6 tasks run <b>Limited</b> (no administrator rights), Jupyter's served root is locked to <code>&lt;MuseForWindows&gt;\workspace</code> (<code>SandboxDir</code>), and Muse must ask before deleting files, changing system settings, or installing software. <b>Sandbox is not a filesystem jail</b>: kernel code still runs as your Windows user and can read and write files your user account can access; the hard OS boundary is the non-elevated Limited token. In both modes, Muse <b>cannot see your screen, cannot control your mouse or keyboard, and does not have your Windows password</b>. As soon as you exit MuseBridge via "Exit (stop Jupyter &amp; Tailscale)" (see "Daily use"), both Jupyter and Tailscale stop and the connection closes. Only give your password to your own Muse, never to anyone else.</div>
+
+<h2>Choose a Mode First: Full or Sandbox</h2>
+<p>Before Step 0, choose whether you want <b>Full mode</b> or <b>Sandbox mode</b> (recorded as <code>"Mode"</code> in Step 5; you can switch later—see <code>docs/setup-muse-local.md</code>):</p>
+<table>
+  <tr><th></th><th>Full mode (original design)</th><th>Sandbox mode (subset)</th></tr>
+  <tr><td>Scheduled tasks</td><td><code>-RunLevel Highest</code> (administrator)</td><td><code>-RunLevel Limited</code> (non-elevated)</td></tr>
+  <tr><td>Jupyter served root</td><td><code>C:\</code> (narrowable via <code>RootDir</code>)</td><td>Locked to <code>&lt;MuseForWindows&gt;\workspace</code> (<code>SandboxDir</code>)</td></tr>
+  <tr><td>High-risk actions</td><td>Follows Muse safety rules (confirm destructive/system/credential actions unless requested)</td><td>Explicit user confirmation before file deletes, system changes, or software installs</td></tr>
+</table>
+<p><b>Honest boundary note:</b> Sandbox is <b>not</b> a filesystem jail—<code>RootDir</code>/<code>SandboxDir</code> only limits Jupyter's file browser and Contents API, while kernel code still runs as your signed-in Windows user and can read and write your user files. For sandbox mode, install under <code>%USERPROFILE%\MuseForWindows</code> (writing under <code>C:\</code> requires admin); Steps 6–7 still need one administrator PowerShell to create tasks/firewall rules, while the tasks themselves run Limited. Tray repairs requiring admin (such as restarting the Tailscale service) will report admin-required in sandbox mode rather than elevating.</p>
+
+<h2>Before You Start: Checklist</h2>
+<ul>
+  <li>A Windows 10 / 11 PC (must stay powered on for Muse to connect; <b>when a laptop lid is closed or it goes to sleep, the Tailscale tunnel drops and Muse cannot connect</b>—after waking it up, wait until Tailscale shows Connected before reconnecting)</li>
+  <li>A <b>Tailscale</b> account (a personal free plan is usually enough; organization tailnets follow the admin's policy; if you do not have one yet, sign up for an account at <code>https://login.tailscale.com/</code> first, then download and install it)</li>
+  <li><b>Antigravity CLI (<code>agy</code>) — optional:</b> only for the agy dispatch channel; without it Step 10 reports agy as SKIP and the bridge still works. Install before starting only if you want that channel. Paste the official install command into PowerShell (installs to <code>%LOCALAPPDATA%\agy\bin</code>): <code>irm https://antigravity.google/cli/install.ps1 | iex</code>. After installing, reopen PowerShell, confirm with <code>agy --version</code>, run <code>agy</code> for the first time to sign in with your Google account in the browser, and then run <code>agy models</code> to verify your credentials work. If you keep multiple Google accounts for <code>agy</code> (separate quota pools), tell Muse during setup or <code>call-init</code> so their account labels (never credentials) can be recorded in <code>models.md</code>.</li>
+  <li>Your Muse (your phone can only view instructions; the installation itself must be performed at this Windows PC)</li>
+  <li>Administrator privileges on your Windows account: Steps 6–7 always require an administrator PowerShell window; Steps 3 and 5 write inside your <code>MuseForWindows</code> folder and only require administrator privileges if placed directly under <code>C:\</code> (see each step for details)</li>
+  <li>About 20–30 minutes, including a few minutes waiting for downloads and installations to finish</li>
+</ul>
+
+<h2>Step 0: Put the Files on Your PC</h2>
+<p>First, place the files from this repo into <b>one</b> fixed <code>MuseForWindows</code> folder on this PC—default <code>C:\MuseForWindows</code>, or <code>%USERPROFILE%\MuseForWindows</code> if you prefer a single-user folder without adding folders to <code>C:\</code>. All runtime files (<code>MuseBridge\Tray\</code>) and the Python virtual environment (<code>jupyter-env\</code>) will live inside this same folder. Choose one of two methods:</p>
+<ul>
+  <li><b>Method A: Download ZIP (no git required).</b> On your PC, open this repo's GitHub page, click the green <code>&lt;&gt; Code</code> button → <code>Download ZIP</code>, and save the ZIP to your Desktop. Right-click the ZIP → "Extract All", and extract it to <code>C:\MuseForWindows</code> (or <code>%USERPROFILE%\MuseForWindows</code>; if extracting creates an extra nested <code>MuseForWindows-master</code> folder inside, move all its files and subfolders directly into the <code>MuseForWindows</code> root).</li>
+  <li><b>Method B: git clone (if you know how to use git).</b> Open PowerShell (press <code>Win + X</code> and click "Windows PowerShell" or "Terminal", or press <code>Win + R</code>, type <code>powershell</code>, and press Enter), then paste one of these commands (if you are installing from someone else's fork, replace <code>will095614</code> with that fork's username):
+  <pre><code># Default location:
+git clone https://github.com/will095614/MuseForWindows.git C:\MuseForWindows
+
+# Or single-user location:
+git clone https://github.com/will095614/MuseForWindows.git "$env:USERPROFILE\MuseForWindows"</code></pre></li>
+</ul>
+<p>When done, verify that <code>docs\install-steps.md</code> exists inside your <code>MuseForWindows</code> folder before moving on.</p>
+
+<h2>Detailed Steps: 10 Steps in Order</h2>
+<div class="danger"><b>Most important rule: if a step fails, stop at that step.</b><br>
+Each step below includes "What success looks like" and "What to do if it fails". After completing a step, check the expected result: only proceed if it matches; if it does not match, follow "What to do if it fails" to fix it and verify success before moving on. <b>Do not continue with a failed step</b>, because later steps depend on earlier steps actually succeeding. If you get stuck, copy the exact error message shown on screen and ask your Muse.</div>
+
+<h3>Step 1: Install Python</h3>
+<ol>
+  <li>Open <code>https://www.python.org/downloads/</code>, download the latest Python (3.11 or newer recommended; 3.9 or newer minimum), and install it.</li>
+  <li><b>During installation, be sure to check "Add python.exe to PATH"</b> (at the bottom of the installer window); otherwise later steps will not find Python.</li>
+  <li>After installation, open Command Prompt (press <code>Win + R</code>, type <code>cmd</code>, and press Enter), type the command below, and press Enter:
+  <pre><code>python --version</code></pre></li>
+</ol>
+<p><b>What success looks like:</b> The screen shows <code>Python 3.11</code> or newer (recommended; <code>Python 3.9</code> or newer is the minimum, for example <code>Python 3.12.0</code>). Also run <code>py -c "import sys; print(sys.executable)"</code> to check the Python path—the path must not contain <code>anaconda</code> or <code>miniconda</code>, because this setup uses native Jupyter without mixing other environments. Step 3 also uses <code>py</code> to create the virtual environment, so use the same command for both checking and creating the environment; if <code>py</code> is unavailable, use <code>python</code> in both places.</p>
+<div class="warn"><b>What to do if it fails:</b> If running <code>python --version</code> prints <code>Python was not found... Microsoft Store</code> or opens the Microsoft Store window, Python is not actually installed yet—Windows is using its built-in app alias to send you to the Store. Close the Store, download and install Python from python.org as shown in items 1–2 above, and make sure "Add python.exe to PATH" is checked (then close and reopen the terminal window after installing). If <code>python</code> does not respond, you can also try <code>py --version</code>; seeing a version number counts as success too (Step 3 uses <code>py</code> by default). Conversely, if <code>py</code> does not work, use <code>python</code> for both the path check in Step 1 and Step 3. If the path contains <code>anaconda</code> or <code>miniconda</code> (meaning your PC only has Anaconda's Python), do not use it to create the virtual environment in Step 3: the virtual environment's base would be tied to Anaconda, and removing Anaconda later would break Jupyter. Install native Python from python.org using items 1–2 above (with "Add python.exe to PATH" checked), reopen the terminal window, and confirm the path no longer contains <code>anaconda</code> / <code>miniconda</code> before continuing. You do not need to uninstall Anaconda itself.</div>
+
+<h3>Step 2: Install and Sign In to Tailscale</h3>
+<ol>
+  <li>First confirm you have a free Tailscale account (if not, sign up at <code>https://login.tailscale.com/</code> first).</li>
+  <li>Open <code>https://tailscale.com/download</code>, download the Windows installer, and install it.</li>
+  <li>After installing, click the Tailscale icon in the bottom-right corner of the taskbar, sign in to your Tailscale account, and wait until it shows <b>Connected</b>.</li>
+  <li>Once signed in, open Command Prompt (or an administrator PowerShell window), enter the following command so Tailscale stays connected in the background on its own, and press Enter:
+  <pre><code>tailscale set --unattended=true</code></pre></li>
+  <li>Note your Tailscale IP: run the command below and press Enter:
+  <pre><code>tailscale ip -4</code></pre>
+  The <code>100.x.x.x</code> address printed on screen is your Tailscale IP. Write it down—you will need it in Step 9.</li>
+  <li><b>Disable key expiry on both devices in Tailscale:</b> Tailscale machine keys expire after 180 days by default, and on the day a key expires the tunnel drops silently. Tell your Muse "disable Tailscale key expiry on both of my devices", and Muse will open a browser to the Tailscale admin console (<code>https://login.tailscale.com/admin/machines</code>) and turn off key expiry (<code>Disable key expiry</code>) for both your Windows PC and the Muse VM.</li>
+</ol>
+<p><b>What success looks like:</b> The Tailscale icon shows Connected, <code>tailscale ip -4</code> prints a <code>100.x.x.x</code> IP address, and both devices (your Windows PC + the Muse VM) show <code>Key expiry disabled</code> in the admin console.</p>
+<div class="warn"><b>What to do if it fails:</b> If Tailscale shows Logged out, you do not need to reinstall—just click the icon and sign in again. If you are signed in but <code>tailscale ip -4</code> prints nothing, check your network connection, make sure the Tailscale service is running, wait until it shows Connected, and check again. If the <code>tailscale</code> command is not recognized right after installation, close the terminal window, open a new one, and try again. If Tailscale is not installed yet, follow items 2–3 above to install and sign in first, then come back to items 4–6.</div>
+
+<h3>Step 3: Create the Virtual Environment and Install JupyterLab</h3>
+<p>In PowerShell (as administrator if your <code>MuseForWindows</code> folder is under <code>C:\</code>), paste and run these commands in order (keep <code>$MuseRoot</code> set to your single <code>MuseForWindows</code> folder; installing JupyterLab takes a few minutes the first time):</p>
+<pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+py -m venv "$MuseRoot\jupyter-env"
+&amp; "$MuseRoot\jupyter-env\Scripts\python.exe" -m pip install --quiet --upgrade pip
+&amp; "$MuseRoot\jupyter-env\Scripts\python.exe" -m pip install --quiet jupyterlab ipykernel
+&amp; "$MuseRoot\jupyter-env\Scripts\python.exe" -m ipykernel install --prefix "$MuseRoot\jupyter-env" --name python3
+&amp; "$MuseRoot\jupyter-env\Scripts\jupyter.exe" --version
+&amp; "$MuseRoot\jupyter-env\Scripts\jupyter.exe" kernelspec list</code></pre>
+<p>This creates an isolated virtual environment at <code>&lt;MuseForWindows&gt;\jupyter-env</code> inside your single project folder without touching your main Python installation. The fourth line registers the virtual environment's Python as a kernel inside the virtual environment itself. The goal is native Jupyter: both the server and the kernel come from <code>&lt;MuseForWindows&gt;\jupyter-env</code>, without mixing in Jupyter from other environments (such as Anaconda).</p>
+<p><b>What success looks like:</b> <code>jupyter --version</code> prints version numbers with no errors, and in <code>kernelspec list</code> the path for <code>python3</code> is under <code>&lt;MuseForWindows&gt;\jupyter-env</code> (for example, <code>C:\MuseForWindows\jupyter-env\share\jupyter\kernels\python3</code>).</p>
+<div class="warn"><b>What to do if it fails:</b> If the first command says <code>py</code> was not found, go back to Step 1 and make sure Python is properly installed and added to PATH; you can also try replacing <code>py</code> with <code>python</code> in the <code>-m venv</code> line (use the same command for the path check in Step 1 and verify the path does not contain <code>anaconda</code> / <code>miniconda</code>). If <code>pip install</code> fails, check your internet connection and re-run that line. If <code>&lt;MuseForWindows&gt;\jupyter-env</code> already exists but <code>jupyter --version</code> will not run, the virtual environment is incomplete: delete the entire <code>&lt;MuseForWindows&gt;\jupyter-env</code> folder and start again from the <code>py -m venv</code> line. If <code>kernelspec list</code> shows <code>python3</code> pointing outside <code>&lt;MuseForWindows&gt;\jupyter-env</code>, an older environment like Anaconda probably registered a same-named kernel in your user directory and shadowed it: move the <code>%APPDATA%\jupyter\kernels\python3</code> folder to <code>%APPDATA%\jupyter\python3-kernelspec.bak</code> (you must move it out of <code>kernels</code> to disable it—renaming it inside <code>kernels</code> still registers it as another kernel; moving is reversible and deletes nothing, and Anaconda's own Jupyter is unaffected), then run <code>kernelspec list</code> again to confirm <code>python3</code> now points under <code>&lt;MuseForWindows&gt;\jupyter-env</code>. If it points anywhere else, do not modify it blindly—show the output to your Muse.</div>
+
+<h3>Step 4: Set the Jupyter Login Password</h3>
+<ol>
+  <li>In PowerShell (set <code>$MuseRoot</code> first if you opened a new window), enter the command below and press Enter:
+  <pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+&amp; "$MuseRoot\jupyter-env\Scripts\jupyter.exe" lab password</code></pre></li>
+  <li>It will prompt you to enter a password (nothing is echoed on screen as you type) and enter it again to confirm. Choose a password that is <b>at least 8 characters long</b> (<code>jupyter lab password</code> itself does not block short passwords, so make sure it is at least 8 characters for security) and remember it.</li>
+  <li>Verify that the hash was actually written to disk: paste the command below and press Enter:
+  <pre><code>&amp; "$MuseRoot\jupyter-env\Scripts\jupyter.exe" --config-dir</code></pre>
+  This prints your Jupyter config directory (usually <code>C:\Users\&lt;your-username&gt;\.jupyter</code>). Open <code>jupyter_server_config.json</code> in that directory and confirm it contains <code>IdentityProvider</code> → <code>hashed_password</code> starting with <code>argon2:</code> or <code>sha1:</code>. <b>The password is only set once the hash appears in this file</b>—just running the command is not enough. Version reference (writing to the wrong file means Jupyter cannot read the password and login will keep failing): jupyter_server 2+ writes to <code>IdentityProvider.hashed_password</code> in <code>jupyter_server_config.json</code>; 1.x writes to <code>ServerApp.password</code> in the same file; setups without jupyter_server (legacy notebook) write to <code>NotebookApp.password</code> in <code>jupyter_notebook_config.json</code>. To check your version: <code>&amp; "$MuseRoot\jupyter-env\Scripts\python.exe" -c "import jupyter_server; print(jupyter_server.__version__)"</code>.</li>
+</ol>
+<p><b>What success looks like:</b> After both entries match, it prints <code>Wrote hashed password to ...</code> with no errors. The plaintext password stays only with you on your PC and is never printed.</p>
+<div class="warn"><b>What to do if it fails:</b> If you entered a password shorter than 8 characters, <code>jupyter lab password</code> will not stop you—re-run the command and set a password of at least 8 characters. If the two entries did not match, re-run the command and type them again. If it says <code>jupyter</code> cannot be found, go back to Step 3 and verify the virtual environment is complete and <code>jupyter --version</code> works. If you forget the password later, you do not need to reinstall anything—just re-run this command to set a new one, then restart Jupyter / Tray for the new password to take effect and hand off the updated password file to Muse (see Step 9).</div>
+
+<h3>Step 5: Compile Tray (MuseBridgeTray.exe)</h3>
+<p>This step uses .NET Framework's <code>csc.exe</code> (Windows 10 / 11 normally includes .NET Framework 4.x with <code>csc.exe</code> built in, so Visual Studio is not needed; if it is missing on your PC, install .NET Framework 4.8 and return here).</p>
+<ol>
+  <li>Open PowerShell (as administrator if your <code>MuseForWindows</code> folder is under <code>C:\</code>; see Step 6 for how to open an administrator PowerShell window). Create the <code>MuseBridge\Tray</code> folder inside your <code>MuseForWindows</code> folder and compile <code>MuseBridgeTray.exe</code> directly into it (<b>all four references must use full paths</b>—running only <code>csc /target:winexe</code> without <code>/reference</code> will not compile):
+  <pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+New-Item -ItemType Directory -Force -Path "$MuseRoot\MuseBridge\Tray" | Out-Null
+&amp; C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe "/out:$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe" /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Windows.Forms.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Drawing.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.Extensions.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Management.dll "$MuseRoot\MuseBridge\MuseBridgeTray.cs"</code></pre></li>
+  <li>Write the Tray settings file (<b>required—do not skip</b>) and verify both files exist. When the PC boots before you sign in, the Boot scheduled task from Step 6 launches Tray first; in that S4U environment, Windows may not tell Tray where your user profile folder is, causing Jupyter to miss your password config file—Tray and Jupyter are both running, but password login fails. Writing your user profile path into the settings file during installation avoids this, because you are signed in right now and <code>$env:USERPROFILE</code> is guaranteed to be right. In the same PowerShell window, paste:
+  <pre><code>@{ UserProfile = $env:USERPROFILE; Mode = "full" } | ConvertTo-Json | Set-Content -Path "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.settings.json" -Encoding utf8
+Get-Content "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.settings.json"
+Test-Path "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"</code></pre>
+  <code>Get-Content</code> prints the file contents (<code>ConvertTo-Json</code> outputs multi-line indented JSON, not a single line), which should look like this:
+  <pre><code>{
+    "UserProfile": "C:\\Users\\&lt;your-username&gt;",
+    "Mode": "full"
+}</code></pre>(with your own Windows username). <b>For sandbox mode:</b> write <code>Mode = "sandbox"</code> instead and create the workspace folder first (<code>New-Item -ItemType Directory -Force -Path "$MuseRoot\workspace"</code>); Tray then locks Jupyter's served root to that folder whatever <code>RootDir</code> says. <b>Do not type the JSON by hand</b>—<code>ConvertTo-Json</code> handles backslash escaping automatically, whereas typing it manually makes it easy to miss a <code>\</code> and break the file.</li>
+</ol>
+<p><b>What success looks like:</b> Compilation finishes with no errors, <code>Test-Path "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"</code> prints <code>True</code>, and <code>&lt;MuseForWindows&gt;\MuseBridge\Tray\MuseBridgeTray.settings.json</code> exists with <code>UserProfile</code> set to your user profile directory and <code>Mode</code> matching your choice (plus <code>&lt;MuseForWindows&gt;\workspace</code> created in sandbox mode).</p>
+<div class="warn"><b>What to do if it fails:</b> If it says <code>csc.exe</code> cannot be found, verify whether <code>C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe</code> exists; if .NET Framework 4.x is missing, install .NET Framework 4.8 Runtime (or enable .NET Framework 4.8 in "Turn Windows features on or off") and come back. If compilation fails saying a reference could not be found, check that all four <code>/reference:</code> arguments in the command above have complete paths and were not truncated or split across lines—paste the entire command at once, not in pieces. If compiling over an existing exe fails with file-in-use or access-denied, Tray is currently running: right-click the Tray icon in the bottom-right corner of the taskbar → "Exit (stop Jupyter &amp; Tailscale)" and confirm (note: this also runs <code>tailscale down</code> and disconnects Tailscale until Tray restarts), then re-run the compile command; if it says permission denied, verify PowerShell was opened as administrator. If Jupyter password login fails after a pre-login boot startup, check that the settings file still exists and that <code>UserProfile</code> matches your user folder; if it is missing or wrong, repair it by reading the existing file and updating only the <code>UserProfile</code> key (preserving <code>Mode</code>/<code>SandboxDir</code>/<code>RootDir</code>/<code>HasBootTask</code>/<code>Port</code>), while interactively signed in, then restart Tray from its menu.</div>
+
+<h3>Step 6: Create the Three Scheduled Tasks</h3>
+<p>Run this in an <b>administrator</b> PowerShell window (press <code>Win + X</code> and click "Windows PowerShell (Admin)" or "Terminal (Admin)"; if neither appears, find PowerShell in the Start menu, right-click → "Run as administrator", and click "Yes" on the UAC prompt). Each of the three scheduled tasks has one job: starting Tray 30 seconds after sign-in, launching Jupyter at boot before sign-in, and checking the Tray heartbeat every minute. <b>All three scheduled tasks must include <code>-Settings</code></b>: without it, Windows defaults to "do not start on battery, stop when switching to battery, and kill long-running tasks after 72 hours"—meaning Tray will not start when a laptop is on battery, and the long-running Boot task gets killed every 3 days (the watchdog will bring it back, but any running work at that moment is lost). <b>Note: the time limit must be written as <code>([TimeSpan]::Zero)</code>; writing <code>(TimeSpan.Zero)</code> throws an error</b>, so do not omit the square brackets. Set <code>$MuseRoot</code> and <code>$TrayExe</code> first, then paste and press Enter group by group in order:</p>
+<p><b>Mode difference:</b> Full mode uses <code>-RunLevel Highest</code> in all three groups below; <b>sandbox mode uses <code>-RunLevel Limited</code></b> in all three (change that one word in each group). Step 10's <code>check-all.ps1</code> verifies that every task's <code>RunLevel</code> matches the recorded <code>Mode</code>.</p>
+<p><b>(1) MuseBridge-Login: Start Tray 30 seconds after sign-in</b></p>
+<pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+$TrayExe = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"
+$action = New-ScheduledTaskAction -Execute $TrayExe
+$trigger = New-ScheduledTaskTrigger -AtLogOn
+$trigger.Delay = "PT30S"
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName "MuseBridge-Login" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force</code></pre>
+<p><b>(2) MuseBridge-Boot: Start Jupyter headless at boot before sign-in</b></p>
+<pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+$TrayExe = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"
+$actionBoot = New-ScheduledTaskAction -Execute $TrayExe -Argument "--headless"
+$triggerBoot = New-ScheduledTaskTrigger -AtStartup
+$principalBoot = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Highest
+$settingsBoot = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName "MuseBridge-Boot" -Action $actionBoot -Trigger $triggerBoot -Principal $principalBoot -Settings $settingsBoot -Force</code></pre>
+<p><b>(3) MuseBridge-Watchdog: Check the Tray heartbeat every minute</b></p>
+<pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+$TrayExe = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"
+$actionWatchdog = New-ScheduledTaskAction -Execute $TrayExe -Argument "--watchdog"
+$triggerWatchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+$principalWatchdog = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Highest
+$settingsWatchdog = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName "MuseBridge-Watchdog" -Action $actionWatchdog -Trigger $triggerWatchdog -Principal $principalWatchdog -Settings $settingsWatchdog -Force</code></pre>
+<p>The watchdog trigger repeats every minute with no repetition duration, which means it repeats indefinitely—no intermediate placeholder task is needed. It uses the exact executable action (<code>$TrayExe --watchdog</code>), the same settings, and an S4U Principal (matching MuseBridge-Boot)—without S4U, the watchdog only runs after sign-in and cannot recover Boot if Boot crashes before sign-in. If you prefer manual sign-in after every reboot, you may skip group (2) MuseBridge-Boot and add <code>"HasBootTask": false</code> to <code>MuseBridgeTray.settings.json</code> so check-all does not flag it missing.</p>
+<p>After creating them, run the three commands below to verify all three scheduled tasks exist:</p>
+<pre><code>schtasks.exe /query /tn MuseBridge-Login
+schtasks.exe /query /tn MuseBridge-Boot
+schtasks.exe /query /tn MuseBridge-Watchdog</code></pre>
+<p>Also check that the settings on all three scheduled tasks were actually updated (not left at Windows defaults):</p>
+<pre><code>Get-ScheduledTask -TaskName "MuseBridge-Login","MuseBridge-Boot","MuseBridge-Watchdog" | ForEach-Object { $_.TaskName + ": DisallowStartIfOnBatteries=" + $_.Settings.DisallowStartIfOnBatteries + " StopIfGoingOnBatteries=" + $_.Settings.StopIfGoingOnBatteries + " ExecutionTimeLimit=" + $_.Settings.ExecutionTimeLimit + " LogonType=" + $_.Principal.LogonType + " RunLevel=" + $_.Principal.RunLevel }</code></pre>
+<p><b>What success looks like:</b> Each of the three query commands lists its scheduled task without reporting "cannot find", and the settings check prints <code>DisallowStartIfOnBatteries=False StopIfGoingOnBatteries=False ExecutionTimeLimit=PT0S</code> plus the matching <code>RunLevel</code> (<code>Highest</code> for full mode, <code>Limited</code> for sandbox mode) on all three lines, plus <code>LogonType=S4U</code> on both MuseBridge-Boot and MuseBridge-Watchdog. If you see <code>True</code>, <code>PT72H</code>, or the wrong <code>RunLevel</code>, that group's <code>-Settings</code> or <code>-Principal</code> was not applied; if Boot or Watchdog is not S4U, its Principal was not updated and it will not run before sign-in.</p>
+<div class="warn"><b>What to do if it fails:</b> If you see "Access is denied", that PowerShell window is not running as administrator: close it and open a new administrator PowerShell window as shown at the top of Step 6. If it says a task already exists, that is fine—the <code>-Force</code> (or <code>/f</code>) flag overwrites it with the new settings, so keep going and verify with the three query commands at the end. If the settings check shows any task still has default values, re-run that group's commands (each group re-sets <code>$MuseRoot</code>/<code>$TrayExe</code>, so it works in a fresh administrator window) and run the settings check again. Note that you must inspect <code>DisallowStartIfOnBatteries</code> (should be <code>False</code>), not <code>AllowStartIfOnBatteries</code> (that property does not exist and always prints blank).</div>
+
+<h3>Step 7: Create the Three Firewall Rules</h3>
+<p>Run this in an administrator PowerShell window (see the top of Step 6). Together, these three rules open port 8888 only to the Tailscale subnet while blocking LAN and public networks. Each group deletes any old rule with the same name first. Paste and press Enter group by group in order:</p>
+<p><b>(1) MuseBridge-Allow-Tailnet: Allow Tailnet</b></p>
+<pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Allow-Tailnet" -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName "MuseBridge-Allow-Tailnet" -Direction Inbound -LocalPort 8888 -Protocol TCP -RemoteAddress "100.64.0.0/10","127.0.0.1" -Action Allow</code></pre>
+<p><b>(2) MuseBridge-Block-LAN: Block LAN</b></p>
+<pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Block-LAN" -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName "MuseBridge-Block-LAN" -Direction Inbound -LocalPort 8888 -Protocol TCP -RemoteAddress "10.0.0.0/8","172.16.0.0/12","192.168.0.0/16" -Action Block</code></pre>
+<p><b>(3) MuseBridge-Block-Public: Block Public networks</b></p>
+<pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Block-Public" -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName "MuseBridge-Block-Public" -Direction Inbound -LocalPort 8888 -Protocol TCP -RemoteAddress Any -Action Block -Profile Public</code></pre>
+<p>Note: in Windows Firewall, Block rules take precedence over Allow rules, so Block-Public applies only to interfaces on the Public profile (the Tailscale adapter uses the Private profile and is not blocked by it), and Block-LAN lists only private LAN ranges (excluding the <code>100.64.0.0/10</code> Tailnet range). Run the command below to verify after creating them:</p>
+<pre><code>Get-NetFirewallRule -DisplayName "MuseBridge-*"</code></pre>
+<p><b>What success looks like:</b> The query lists three rules: <code>MuseBridge-Allow-Tailnet</code>, <code>MuseBridge-Block-LAN</code>, and <code>MuseBridge-Block-Public</code>.</p>
+<div class="warn"><b>What to do if it fails:</b> If you see "Access is denied", that PowerShell window is not running as administrator: close it and open an administrator PowerShell window as shown at the top of Step 6. If any rule is missing from the query output, stop here and recreate that rule—do not skip it, or port 8888 could be exposed externally.</div>
+
+<h3>Step 8: Create RunLocalMuse.bat in the MuseForWindows Folder</h3>
+<p>Create a new text file named <code>RunLocalMuse.bat</code> in the <b>root of your MuseForWindows folder</b> (for example <code>C:\MuseForWindows\RunLocalMuse.bat</code>, next to <code>MuseBridge\</code> and <code>jupyter-env\</code> — not on the Desktop). The file finds its own folder, so there is no path line to edit. Note: the extension must be <code>.bat</code>, not <code>.txt</code>—if the saved file ends up named <code>RunLocalMuse.bat.txt</code>, enable "View → File name extensions" in File Explorer and delete the extra <code>.txt</code>. Paste the entire script below into the file, and save it with encoding "UTF-8 (without BOM)" and CRLF line endings: <b>do not save as UTF-8 with BOM</b>—Windows Notepad defaults to UTF-8 with BOM, which causes <code>cmd.exe</code> to error on the first line <code>@echo off</code>; if your Notepad does not offer UTF-8 without BOM, save it using VS Code / Notepad++ (select UTF-8 without BOM) or use the PowerShell <code>WriteAllText</code> snippet below (Muse cannot write it yet because the bridge connects only after Step 10).</p>
+<p>Double-clicking <code>RunLocalMuse.bat</code> opens a window with a progress bar showing what it is doing step by step: checking Tailscale, starting Tray and Jupyter (reading <code>Mode</code> from <code>MuseBridgeTray.settings.json</code>—in full mode, launching non-elevated shows a UAC prompt, click <b>Yes</b>; in sandbox mode, Tray launches directly without administrator privileges and no UAC prompt), waiting for Tailscale, waiting for Jupyter (reading any custom <code>Port</code> from <code>MuseBridgeTray.settings.json</code>, default <code>8888</code>), and checking the channel link. When it says <b>Done</b>, close the window; the headless setup and channel link stay ready. It does <b>not</b> run call-init; that is done by Muse in chat.</p>
+<pre><code>@echo off
+chcp 65001 &gt;nul
+setlocal
+rem RunLocalMuse.bat lives in the MuseForWindows folder root.
+rem Double-click it to bring the local bridge up: it shows a progress bar
+rem and what it is doing, step by step. When it says Done, close the window;
+rem the headless setup and channel link stay ready for Muse.
+rem This file does NOT run call-init; that is done by Muse in chat.
+set &quot;MUSE_ROOT=%~dp0&quot;
+if &quot;%MUSE_ROOT:~-1%&quot;==&quot;\&quot; set &quot;MUSE_ROOT=%MUSE_ROOT:~0,-1%&quot;
+title RunLocalMuse - starting local Muse bridge
+echo ============================================
+echo  RunLocalMuse
+echo  Starting the local Muse bridge on this PC.
+echo ============================================
+echo.
+call :progress 1 &quot;Checking Tailscale...&quot;
+set &quot;TS_EXE=&quot;
+for /f &quot;usebackq delims=&quot; %%i in (`powershell -NoProfile -Command &quot;$c = Get-Command tailscale -ErrorAction SilentlyContinue; if ($c) { $c.Source } elseif (Test-Path &#x27;C:\Program Files\Tailscale\tailscale.exe&#x27;) { &#x27;C:\Program Files\Tailscale\tailscale.exe&#x27; }&quot; 2^&gt;nul`) do set &quot;TS_EXE=%%i&quot;
+if &quot;%TS_EXE%&quot;==&quot;&quot; (
+    echo [ERROR] Tailscale was not found. Install and sign in to Tailscale first, then run this file again.
+    pause
+    exit /b 1
+)
+set &quot;TS_STATE=&quot;
+for /f &quot;usebackq delims=&quot; %%i in (`powershell -NoProfile -Command &quot;try { (&amp; $env:TS_EXE status --json 2&gt;$null | ConvertFrom-Json).BackendState } catch { &#x27;&#x27; }&quot; 2^&gt;nul`) do set &quot;TS_STATE=%%i&quot;
+if /i &quot;%TS_STATE%&quot;==&quot;NeedsLogin&quot; (
+    echo [ERROR] Tailscale needs sign-in (or key expired^). Open Tailscale and sign in first, then run this file again.
+    pause
+    exit /b 1
+)
+if /i not &quot;%TS_STATE%&quot;==&quot;Running&quot; (
+    powershell -NoProfile -Command &quot;$p = Start-Process -FilePath $env:TS_EXE -ArgumentList &#x27;up&#x27; -PassThru -WindowStyle Hidden; if (-not $p.WaitForExit(15000)) { try { $p.Kill() } catch {} }&quot; &gt;nul 2&gt;&amp;1
+)
+call :progress 2 &quot;Starting Tray and Jupyter...&quot;
+if not exist &quot;%MUSE_ROOT%\MuseBridge\Tray\MuseBridgeTray.exe&quot; (
+    echo [ERROR] MuseBridgeTray.exe was not found in %MUSE_ROOT%\MuseBridge\Tray\. Complete Step 5 first.
+    pause
+    exit /b 1
+)
+set &quot;M_MODE=full&quot;
+for /f &quot;usebackq delims=&quot; %%i in (`powershell -NoProfile -Command &quot;$p = Join-Path $env:MUSE_ROOT &#x27;MuseBridge\Tray\MuseBridgeTray.settings.json&#x27;; if (Test-Path -LiteralPath $p) { try { $m = ((Get-Content -LiteralPath $p -Raw -Encoding UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json).Mode; if ($m -is [string] -and $m.Trim().ToLower() -eq &#x27;sandbox&#x27;) { &#x27;sandbox&#x27; } } catch {} }&quot; 2^&gt;nul`) do set &quot;M_MODE=%%i&quot;
+tasklist /FI &quot;IMAGENAME eq MuseBridgeTray.exe&quot; 2&gt;nul | find /I &quot;MuseBridgeTray.exe&quot; &gt;nul
+if not errorlevel 1 (
+    echo Tray is already running.
+) else (
+    schtasks /run /tn &quot;MuseBridge-Login&quot; &gt;nul 2&gt;&amp;1
+    if errorlevel 1 (
+        if /i &quot;%M_MODE%&quot;==&quot;sandbox&quot; (
+            echo Sandbox mode: launching Tray directly without administrator privileges...
+            powershell -NoProfile -Command &quot;try { Start-Process -FilePath (Join-Path $env:MUSE_ROOT &#x27;MuseBridge\Tray\MuseBridgeTray.exe&#x27;) -ErrorAction Stop } catch { exit 1 }&quot; &gt;nul 2&gt;&amp;1
+            if errorlevel 1 (
+                echo [ERROR] Could not start Tray in sandbox mode. Check permissions on %MUSE_ROOT%\MuseBridge\Tray\MuseBridgeTray.exe.
+                pause
+                exit /b 1
+            )
+        ) else (
+            echo Scheduled task requires elevation; launching Tray directly (click Yes on the UAC prompt^)...
+            powershell -NoProfile -Command &quot;try { Start-Process -FilePath (Join-Path $env:MUSE_ROOT &#x27;MuseBridge\Tray\MuseBridgeTray.exe&#x27;) -Verb RunAs -ErrorAction Stop } catch { exit 1 }&quot; &gt;nul 2&gt;&amp;1
+            if errorlevel 1 (
+                echo [ERROR] Could not start Tray (UAC prompt cancelled or access denied^). Click Yes on the prompt and try again.
+                pause
+                exit /b 1
+            )
+        )
+    )
+)
+call :progress 3 &quot;Waiting for Tailscale to connect...&quot;
+set /a TS_TRIES=0
+:ts_wait
+powershell -NoProfile -Command &quot;try { if ((&amp; $env:TS_EXE status --json 2&gt;$null | ConvertFrom-Json).Self.Online -eq $true) { exit 0 } else { exit 1 } } catch { exit 1 }&quot; &gt;nul 2&gt;&amp;1
+if not errorlevel 1 goto ts_ok
+set /a TS_TRIES+=1
+if %TS_TRIES% GEQ 20 (
+    echo [ERROR] Timed out waiting for Tailscale. Check your network, confirm Tailscale shows Connected, then run this file again.
+    pause
+    exit /b 1
+)
+timeout /t 3 /nobreak &gt;nul
+goto ts_wait
+:ts_ok
+set &quot;TS_IP=&quot;
+for /f &quot;usebackq delims=&quot; %%i in (`powershell -NoProfile -Command &quot;$ip = &amp; $env:TS_EXE ip -4 2&gt;$null | Select-Object -First 1; if ($ip) { $ip.Trim() }&quot; 2^&gt;nul`) do set &quot;TS_IP=%%i&quot;
+if &quot;%TS_IP%&quot;==&quot;&quot; (
+    echo [ERROR] Could not get the Tailscale IP. Jupyter binds only to the Tailscale IP, not 127.0.0.1, so there is no local fallback address.
+    pause
+    exit /b 1
+)
+set &quot;J_PORT=8888&quot;
+for /f &quot;usebackq delims=&quot; %%i in (`powershell -NoProfile -Command &quot;$p = Join-Path $env:MUSE_ROOT &#x27;MuseBridge\Tray\MuseBridgeTray.settings.json&#x27;; if (Test-Path -LiteralPath $p) { try { $v = ((Get-Content -LiteralPath $p -Raw -Encoding UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json).Port; if (($v -is [int] -or $v -is [long]) -and $v -ge 1 -and $v -le 65535) { $v } } catch {} }&quot; 2^&gt;nul`) do set &quot;J_PORT=%%i&quot;
+echo Tailscale connected: %TS_IP% (port %J_PORT%)
+call :progress 4 &quot;Waiting for Jupyter to be ready...&quot;
+set /a J_TRIES=0
+:j_wait
+powershell -NoProfile -Command &quot;try { if ((Invoke-WebRequest -Uri (&#x27;http://&#x27; + $env:TS_IP + &#x27;:&#x27; + $env:J_PORT + &#x27;/login&#x27;) -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }&quot; &gt;nul 2&gt;&amp;1
+if not errorlevel 1 goto j_ok
+set /a J_TRIES+=1
+if %J_TRIES% GEQ 30 (
+    echo [ERROR] Timed out waiting for Jupyter on port %J_PORT%. Check the Tray icon and log:
+    echo   %MUSE_ROOT%\MuseBridge\Tray\tray.log
+    pause
+    exit /b 1
+)
+timeout /t 3 /nobreak &gt;nul
+goto j_wait
+:j_ok
+call :progress 5 &quot;Checking the channel link...&quot;
+powershell -NoProfile -Command &quot;try { $t = Get-Process -Name &#x27;MuseBridgeTray&#x27; -ErrorAction SilentlyContinue; if (-not $t) { exit 1 }; $r = Invoke-WebRequest -Uri (&#x27;http://&#x27; + $env:TS_IP + &#x27;:&#x27; + $env:J_PORT + &#x27;/login&#x27;) -UseBasicParsing -TimeoutSec 5; if ($r.StatusCode -eq 200 -and ($r.Content -match &#x27;_xsrf|Jupyter&#x27; -or $r.Headers[&#x27;Server&#x27;] -match &#x27;Tornado&#x27;)) { exit 0 } else { exit 1 } } catch { exit 1 }&quot; &gt;nul 2&gt;&amp;1
+if errorlevel 1 (
+    echo [ERROR] Channel link check failed (Tray not running or Jupyter login page invalid^). Run this file again; if it keeps failing, ask Muse to run fix-bridge.
+    pause
+    exit /b 1
+)
+echo.
+echo [####################] 100%%
+echo Done. The headless setup and channel link are ready.
+echo You can close this window now; Muse works headless from here.
+pause
+endlocal
+exit /b 0
+
+:progress
+if %~1==1 echo [####----------------] 20%% %~2
+if %~1==2 echo [########------------] 40%% %~2
+if %~1==3 echo [############--------] 60%% %~2
+if %~1==4 echo [################----] 80%% %~2
+if %~1==5 echo [##################--] 90%% %~2
+exit /b 0
+</code></pre>
+<p>PowerShell alternative that guarantees UTF-8 without BOM and CRLF (paste the bat contents above between <code>@'</code> and <code>'@</code>):</p>
+<pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+$bat = @'
+&lt;paste the bat contents above here&gt;
+'@
+[System.IO.File]::WriteAllText("$MuseRoot\RunLocalMuse.bat", ($bat -replace "`r?`n", "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))</code></pre>
+<p>If upgrading from an older version, also delete any legacy Startup shortcut and old Desktop launcher:</p>
+<pre><code>Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\MuseBridge.lnk" -Force -ErrorAction SilentlyContinue
+foreach ($n in "Start MuseBridge.bat","啟動 MuseBridge.bat") { Remove-Item (Join-Path ([Environment]::GetFolderPath("Desktop")) $n) -Force -ErrorAction SilentlyContinue }</code></pre>
+<p><b>What success looks like:</b> <code>RunLocalMuse.bat</code> sits in the root of your MuseForWindows folder with a <code>.bat</code> extension. Double-click it once: the progress bar walks through each step and shows <b>Done</b>; close the window. Tray also starts automatically after boot, so you do not need to click it every day.</p>
+<div class="warn"><b>What to do if it fails:</b> If an extra <code>.txt</code> gets appended when saving, turn on "View → File name extensions" in File Explorer and rename the file to <code>RunLocalMuse.bat</code>. If it gets stuck waiting for Tailscale / Jupyter, check the bottom-right Tray icon color first (see "Daily use"), then refer to the Step 10 check results to fix the corresponding step. If it errors on the very first line (around <code>@echo off</code>), the file was saved with a BOM: re-save it as UTF-8 (without BOM) and try again. If it stops saying it cannot get the Tailscale IP, Tailscale is not connected yet: confirm Tailscale shows Connected and run it again—do not change the IP to <code>127.0.0.1</code>, as Jupyter does not bind to that address.</div>
+<h3>Step 9: Fill In the Config File and Hand Off the Password and Tailscale IP to Your Muse</h3>
+<div class="danger"><b>Never paste your password directly into chat.</b> Follow the numbered steps below without skipping any.</div>
+<ol>
+  <li><b>Where the password came from:</b> The Jupyter password you created by hand in Step 4 (typed twice without characters appearing on screen). That password exists only on your PC and is never printed or written to any file automatically.</li>
+  <li><b>Create a password file yourself:</b> Create a new plain text file on your PC named <code>jupyter-password.txt</code> whose content is <b>only that password on a single line</b>, with nothing else added. You create this file yourself.</li>
+  <li><b>Upload it to Muse as an attachment:</b> Use Muse's file upload feature to attach and send <code>jupyter-password.txt</code> to your own Muse. <b>Do not type or paste the password into the chat box</b>, and do not take a screenshot of the password.</li>
+  <li><b>How Muse stores it when received:</b> Muse saves this file inside its own workspace (for example, <code>jupyter-password.txt</code> next to <code>jupyter/config.json</code>) and writes the full path into the <code>password_file</code> field of Muse's <code>jupyter/config.json</code>. <b>At the same time, create a <code>config.json</code> on your Windows PC</b> (for Step 10's <code>check-all.ps1</code> to verify local login—without it, Step 10 fails immediately with <code>Config not found</code>): generate it with PowerShell <code>ConvertTo-Json</code>—do not hand-write the JSON in a text editor, because a Windows path typed with single backslashes is invalid JSON. Paste in PowerShell (replace <code>100.x.x.x</code> with the Tailscale IP you noted in Step 2; <code>password_file</code> is the path to <code>jupyter-password.txt</code> <b>on your PC</b>, and <code>ports</code> stays <code>@(8888)</code>—only change it to <code>@(8889)</code> if you manually changed Tray's <code>Port</code> setting and Step 7 firewall rules):
+  <pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+[ordered]@{
+  host = "100.x.x.x"
+  password_file = "$MuseRoot\MuseBridge\Tray\jupyter-password.txt"
+  ports = @(8888)
+} | ConvertTo-Json | Set-Content -Path "$MuseRoot\jupyter\config.json" -Encoding utf8
+Get-Content "$MuseRoot\jupyter\config.json"</code></pre>
+  <code>config.json</code> stores only the file path, never the password itself. Keep the password file on your PC in a location only you can access (such as <code>&lt;MuseForWindows&gt;\MuseBridge\Tray\jupyter-password.txt</code>—for example, <code>C:\MuseForWindows\MuseBridge\Tray\jupyter-password.txt</code> or <code>%USERPROFILE%\MuseForWindows\MuseBridge\Tray\jupyter-password.txt</code>—not on your Desktop and not in a synced folder like OneDrive or Dropbox). Do not delete it before Step 10's acceptance check passes, and keep it if you plan to run <code>check-all.ps1</code> again later.</li>
+  <li><b>How Muse uses it going forward:</b> Each time Muse connects and logs in, it reads the file pointed to by <code>password_file</code> (<code>jupyter/driver.py</code> re-reads the file on every login and does not store the password elsewhere). <b>Never paste the password back into chat</b>, and never write it into the repo, logs, or any file to be committed.</li>
+  <li><b>If you forget or want to change the password:</b> Follow Step 4 again to set a new password (you do not need to redo any other steps), then repeat items 2–4 of this section to create the file, upload it, and update the path in <code>config.json</code> (if the filename and path stayed the same, the path needs no change).</li>
+  <li><b>If you want to remove the password file:</b> Delete <code>jupyter-password.txt</code> from Muse's workspace and clear or update the <code>password_file</code> field in <code>jupyter/config.json</code>; also reset the Jupyter password on your PC (see item 6 above / Step 4) so the old password is truly invalidated—deleting the file without changing the Jupyter password leaves the old password able to log in.</li>
+</ol>
+<p>After completing the password handoff, tell your Muse three things: your <b>Tailscale IP</b> (the <code>100.x.x.x</code> from Step 2), that the <b>port is 8888</b>, and that <b>you have already handed off the password via file</b>. Ask Muse to test the connection, for example: "List the files on my Desktop." If it can read them, the connection works.</p>
+<p><b>What success looks like:</b> In <code>jupyter/config.json</code>, <code>host</code> is your real Tailscale IP (not the example placeholder) and <code>password_file</code> is the real path to your password file.</p>
+<div class="warn"><b>What to do if it fails:</b> If <code>host</code> or <code>password_file</code> still has the example placeholder text, Step 10's check will stop with an error right away: fill in real values for both fields before running Step 10.</div>
+
+<h3>Step 10: Run the Full Check (check-all)</h3>
+<ol>
+  <li>Start Tray first: run <code>schtasks /run /tn "MuseBridge-Login"</code> in an <b>administrator</b> PowerShell (a regular PowerShell usually gets <code>ERROR: Access is denied</code>; Task Scheduler starts Tray with the <code>RunLevel</code> configured in Step 6—<code>Highest</code> in full mode, <code>Limited</code> in sandbox mode) or double-click <code>RunLocalMuse.bat</code> in your MuseForWindows folder (which respects <code>Mode</code> and starts Tray non-elevated in sandbox mode), and wait until the bottom-right icon turns <b>green</b>.</li>
+  <li>In PowerShell, change to your <code>MuseForWindows</code> folder (<code>cd C:\MuseForWindows</code> or <code>cd "$env:USERPROFILE\MuseForWindows"</code>), paste the command below, and press Enter (<code>check-all.ps1</code> automatically checks <code>MuseBridge\Tray</code> and <code>jupyter-env</code> inside that folder):
+  <pre><code>cd C:\MuseForWindows   # or cd "$env:USERPROFILE\MuseForWindows"
+powershell -ExecutionPolicy Bypass -NoProfile -File .\scripts\check-all.ps1</code></pre></li>
+  <li>It checks each stage in order: Tailscale, Jupyter login, Tray (process, running Tray/Jupyter privilege levels, scheduled tasks, firewall, virtual environment and native kernelspec, install-folder ACL, watchdog status), kernel count, and the agy CLI—printing PASS, FAIL, or SKIP for each stage, followed by an overall summary.</li>
+</ol>
+<p><b>What success looks like:</b> All four bridge stages (Tailscale, Jupyter, Tray, Kernels) report PASS, and <code>agy CLI</code> reports either PASS or SKIP (optional when agy is not installed), so the overall summary is PASS with zero FAIL results. Once the acceptance check passes, ask Muse to run <code>call-init</code> once so you get past the login walls for your enabled dispatch channels upfront and record your live model list to <code>models.md</code>.</p>
+<div class="warn"><b>What to do if it fails:</b> Look at which stage failed and go back to fix the corresponding step, then re-run this check: Tailscale FAIL → return to Step 2; Jupyter login FAIL → return to Steps 3, 4, and 9 (virtual environment, password, config file—<code>host</code> must be a <code>100.64.0.0/10</code> Tailscale IPv4 or <code>*.ts.net</code> MagicDNS name); Tray FAIL → return to Steps 3, 5, 6, and 7 (virtual environment and kernelspec, Tray / <code>Mode</code> / <code>SandboxDir</code>, scheduled tasks &amp; <code>RunLevel</code> / running process privilege level in sandbox mode, firewall, or install-folder ACL write grants); Kernels FAIL means the kernel count exceeds the limit (default 10)—follow the prompt to clean up with <code>jupyter/cleanup-kernels.py</code> (if only <code>py</code> works on your PC, replace <code>python</code> with <code>py</code>); <code>agy CLI SKIP</code> simply means optional <code>agy</code> is not installed (the bridge is still complete—install it per "Before You Start: Checklist" only if you want that channel); <code>agy CLI FAIL</code> means <code>agy</code> was found on your PC but <code>agy --help</code> failed (re-sign in via <code>agy login --no-browser</code> or interactively on your PC—see <code>docs/call-agy.md</code>). Any single FAIL means setup is not complete—do not skip it.</div>
+
+<h2>Daily use — Reading the Tray Icon</h2>
+<p>Once installed, Tray starts Jupyter automatically at boot and sign-in with no manual action needed. Check the circular icon in the bottom-right corner of the taskbar to see its status:</p>
+<table>
+  <tr><th>Icon</th><th>Meaning</th><th>What to do</th></tr>
+  <tr><td><span class="dot dot-green"></span>Green</td><td>Jupyter running, Tailscale connected</td><td>Normal; no action needed</td></tr>
+  <tr><td><span class="dot dot-gold"></span>Yellow</td><td>Starting, or Jupyter is running while Tailscale is not connected yet</td><td>Wait a moment; if it stays yellow, check that Tailscale shows Connected</td></tr>
+  <tr><td><span class="dot dot-red"></span>Red</td><td>Needs attention: Jupyter crashed repeatedly, port 8888 is in use, Tailscale address could not be obtained, auto-restart failures reached the 24-hour limit, or sandbox mode was launched elevated (Jupyter blocked)</td><td>Open <code>tray.log</code> or <code>jupyter.log</code> inside <code>&lt;MuseForWindows&gt;\MuseBridge\Tray\</code> to see why; if sandbox mode ran elevated, fix Step 6 to <code>-RunLevel Limited</code>, exit Tray, and restart non-elevated; otherwise right-click → "Restart Jupyter"; if that still fails, reboot the PC</td></tr>
+  <tr><td><span class="dot dot-gray"></span>Gray</td><td>Jupyter stopped (or exiting after you confirmed "Exit (stop Jupyter &amp; Tailscale)", which makes the icon disappear and disconnects Tailscale)</td><td>When gray, right-click → "Restart Jupyter"; if you exited and the icon disappeared, double-click "RunLocalMuse.bat" in your MuseForWindows folder or reboot to bring Tray and Tailscale back</td></tr>
+</table>
+<ul>
+  <li><b>Status line:</b> Top disabled line shows live Jupyter + Tailscale state (e.g., <code>Status: Jupyter running, Tailscale connected</code>).</li>
+  <li><b>Restart Jupyter / Open JupyterLab:</b> Double-click the icon (or right-click → "Open JupyterLab") to open JupyterLab; click "Restart Jupyter" to clear any 24h failure lock and rebind Jupyter.</li>
+  <li><b>Restart Tailscale service / Open admin console:</b> Restarts the Windows Tailscale service (requires administrator privileges; automatically checks and rebinds Jupyter if the Tailscale IP changed), or opens <code>https://login.tailscale.com/admin/machines</code> in your browser.</li>
+  <li><b>Stop completely:</b> Right-click → "Exit (stop Jupyter &amp; Tailscale)". A confirmation dialog appears warning that <b>disconnecting Tailscale (<code>tailscale down</code>) leaves the entire tailnet—it cuts off your Muse VM AND disconnects any other Tailscale work running on this PC</b>. After confirmation, Jupyter stops, <code>user_stopped.flag</code> is written (pausing watchdog and all auto-recovery), and Tailscale disconnects until you manually restart Tray or reboot.</li>
+  <li><b>If Jupyter crashes:</b> Tray automatically restarts it within a few seconds; after 3 consecutive failures, it waits 10 minutes before retrying, with no manual intervention needed.</li>
+  <li><b>When your PC is powered off, asleep, or disconnected from Tailscale,</b> Muse cannot connect; power it back on and reconnect Tailscale to restore access. Tray comes back automatically after a reboot.</li>
+  <li><b>Manual start:</b> Double-click "RunLocalMuse.bat" in your MuseForWindows folder if the Tray icon is missing. It shows a progress bar while it starts Tray/Jupyter and checks the channel link; close the window when it says Done. You do not normally need to click it.</li>
+</ul>
+
+<h2>Frequently Asked Questions</h2>
+<h3>Muse says it cannot connect?</h3>
+<ul>
+  <li>Check the bottom-right Tray icon first: green means running; gray means Jupyter stopped (right-click → "Restart Jupyter"); yellow means still waiting for Tailscale; missing icon means Tray exited (run "RunLocalMuse.bat" in your MuseForWindows folder or reboot).</li>
+  <li>Make sure Tailscale shows Connected and the IP has not changed (the IP usually stays the same after reboots, but if it changes, give Muse the new IP).</li>
+  <li>If it worked fine for months and suddenly disconnected, check whether Tailscale's 180-day key expiry triggered: ask Muse to open the Tailscale admin console (<code>https://login.tailscale.com/admin/machines</code>) and confirm both your Windows PC and the Muse VM have key expiry turned off (<code>Disable key expiry</code>).</li>
+  <li>Confirm you clicked "Allow access" when Windows Firewall prompted.</li>
+  <li>Check the logs inside <code>&lt;MuseForWindows&gt;\MuseBridge\Tray\</code> (<code>tray.log</code> and <code>jupyter.log</code>) to find the cause.</li>
+</ul>
+<h3>What should I click if Windows Firewall asks to "Allow access"?</h3>
+<p>The first time Jupyter starts, Windows may show a firewall prompt. Check only <b>Private</b> (Private networks) and <b>do not check Public</b> (Public networks), then click "Allow access". Jupyter only needs access for Tailscale (Private network); checking Public would expose port 8888 externally, which is unnecessary and unsafe. Step 7 already created three system firewall rules (allowing only the Tailscale subnet), so this prompt usually will not appear.</p>
+<h3>What if my Tailscale IP changes?</h3>
+<p>The IP usually stays the same across reboots, but if it changes (for example, after switching networks), Muse will not be able to reach the old IP and Jupyter stays bound to the old IP until restarted. To recover: (1) check the new IP on your PC with <code>tailscale ip -4</code> and tell your Muse; (2) update <code>host</code> in <b>both</b> <code>jupyter/config.json</code> copies (update the PC copy yourself since Muse cannot reach the old IP yet, and ask Muse to update its cloud-workspace copy); (3) right-click the Tray icon → <b>"Restart Jupyter"</b> so Jupyter rebinds to the new IP; (4) re-run Step 10's <code>check-all.ps1</code> to confirm everything passes.</p>
+<h3>agy says login expired / invalid credentials?</h3>
+<p>agy caches login credentials locally on your PC, and dispatching tasks will fail once they expire. To recover: ask Muse to re-sign in via the verified <code>agy login --no-browser</code> cloud-browser route (using your password-card credentials, with your help if 2-step verification appears), or interactively sign in to <code>agy</code> on your Windows PC yourself, then ask Muse to verify <code>agy login --status</code> / <code>agy models</code> and re-run the dispatch. Note: CLI and IDE conversations are stored separately.</p>
+<h3>Web Gemini / AI Studio asks to sign in again?</h3>
+<p>Sign-in sessions for web Gemini and AI Studio Playground live inside the cloud browser profile, so when they expire you should verify before dispatching a task: (1) open the target service in the cloud browser (web Gemini or AI Studio Playground) and confirm your Google account is still signed in (if signed out, ask Muse to sign back in inside the cloud browser using the credentials saved in the password card, and assist with 2-step verification (2FA) if prompted); (2) confirm the selectors match what you are dispatching this time: mode/model and thinking level recorded in the cloud-workspace <code>models.md</code> from <code>call-init</code> (example: Auto with no thinking choice, or Helium / Neon with Low / Medium / High for web Gemini; Neon/Hydrogen Low–Extra High, Helium Minimal–Extra High, Carbon Paid Low–High for AI Studio; locked/unavailable models and Flash models are not used; Carbon/Paid models are selectable only when unlocked or available under your recorded billing mode)—these settings can reset, so verify them before every dispatch; (3) for AI Studio, also confirm the API key status matches the billing mode recorded by <code>call-init</code> (<code>No API key selected</code> for subscription quota, or your own API key / paid project—Muse never links a paid key or enables billing without your consent) and check System instructions on the Playground page (written directly only when empty; Muse asks before overwriting any existing custom text); (4) confirm everything before dispatching rather than trying to dispatch on an expired session. To check sign-in across all enabled channels at once, ask Muse to run <code>call-init</code>.</p>
+<h3>Forgot the Jupyter password?</h3>
+<p>Re-run Step 4 to set a new password—no reinstallation needed. After resetting it, restart Jupyter / Tray so the new password takes effect, and remember to hand off the new password to Muse again via text-file handoff.</p>
+<h3>Port 8888 is already in use?</h3>
+<p>Usually a previous Jupyter instance is still running. Right-click → "Restart Jupyter"; if that still fails, check the Tray log to see which process is holding the port, close that process, and restart Jupyter.</p>
+<h3>Python not found?</h3>
+<p>Python was installed without checking Add to PATH. Reinstall Python with that option checked, or verify that <code>python --version</code> responds in Command Prompt before re-running Step 1.</p>
+<h3>Icon stays yellow?</h3>
+<p>Jupyter is running, but Tailscale is not connected. Click the Tailscale icon to verify it says Connected; if it asks you to sign in, sign in once. Tray retries on its own every minute.</p>
+<h3>How do I pause the watchdog for maintenance (so it does not auto-restart)?</h3>
+<p>Do not disable the scheduled task directly (that breaks the remote channel as well). Instead, create a file named <code>watchdog_pause_until.txt</code> inside the Tray runtime folder (<code>&lt;MuseForWindows&gt;\MuseBridge\Tray</code>, e.g. <code>C:\MuseForWindows\MuseBridge\Tray</code>) containing an ISO-8601 UTC timestamp <b>within 15 minutes from now</b> (any timestamp more than 15 minutes ahead is clamped to 15 minutes by the watchdog and logged). For example, if the current time is 10:00 UTC and you want a 10-minute pause, write <code>2026-12-11T10:10:00Z</code>; normal behavior resumes automatically once that time passes, with no need to delete the file manually.</p>
+
+<h3>I cannot find the tray icon?</h3>
+<p>Click the small ^ arrow near the clock first. Windows often hides new icons there. Only use RunLocalMuse.bat in your MuseForWindows folder if the icon is really not there.</p>
+<h3>Windows warns about MuseBridgeTray.exe, or it disappears?</h3>
+<p>The tray program is compiled on your own PC from the source in this repo and is unsigned, so Windows may warn about it or quarantine it. Open Windows Security, then Virus &amp; threat protection, then Protection history. If the blocked item is the MuseBridgeTray.exe you just built, restore that one item. Do not turn off Defender or SmartScreen.</p>
+<h3>Everything passed, but Muse still cannot connect?</h3>
+<p>The settings copy on Muse's side may be old. Ask Muse to check its own config and password file first, before changing anything on the PC.</p>
+<h3>How do I update to the latest version?</h3>
+<p>Ask your Muse to run <code>update-all</code>. Muse checks the repo for new commits, sweeps the docs, skills, scripts, and machine settings for anything out of date, backs up your current install first, then applies the update without overwriting your settings, config, password file, or recorded model list. Afterwards it re-runs the checks; if anything fails, it restores the backup and tells you what went wrong.</p>
+
+<h2>Uninstall</h2>
+<p>Run everything in an administrator PowerShell window. Delete the three scheduled tasks first, then stop Tray and remove the firewall rules. <b>Do not reverse this order</b>: if you stop Tray first, the watchdog will bring it back within 1 minute.</p>
+<ol>
+  <li>Delete the scheduled tasks (run these three commands in administrator PowerShell):
+  <pre><code>schtasks /delete /tn "MuseBridge-Login" /f
+schtasks /delete /tn "MuseBridge-Boot" /f
+schtasks /delete /tn "MuseBridge-Watchdog" /f</code></pre></li>
+  <li>Then stop the running Tray process (or right-click the Tray icon → "Exit (stop Jupyter &amp; Tailscale)"):
+  <pre><code>Get-Process -Name "MuseBridgeTray" -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*\jupyter-env\*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }</code></pre>The second command stops Jupyter itself: killing only Tray leaves Jupyter running and locking the folder, which causes folder deletion below to fail.</li>
+  <li>Delete the firewall rules (run these three commands in administrator PowerShell):
+  <pre><code>Remove-NetFirewallRule -DisplayName "MuseBridge-Allow-Tailnet" -ErrorAction SilentlyContinue
+Remove-NetFirewallRule -DisplayName "MuseBridge-Block-LAN" -ErrorAction SilentlyContinue
+Remove-NetFirewallRule -DisplayName "MuseBridge-Block-Public" -ErrorAction SilentlyContinue</code></pre></li>
+  <li>(Optional, if you also want to wipe all runtime data) Delete the Tray runtime folder, virtual environment, RunLocalMuse.bat, and any legacy Desktop launcher (run these commands in administrator PowerShell; if you used sandbox mode and saved files in <code>$MuseRoot\workspace</code>, decide separately whether to keep or delete that folder):
+  <pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+Remove-Item "$MuseRoot\MuseBridge\Tray" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$MuseRoot\jupyter-env" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item "$MuseRoot\RunLocalMuse.bat" -Force -ErrorAction SilentlyContinue
+foreach ($n in "Start MuseBridge.bat","啟動 MuseBridge.bat") { Remove-Item (Join-Path ([Environment]::GetFolderPath("Desktop")) $n) -Force -ErrorAction SilentlyContinue } # covers older installs too</code></pre>The fifth line also covers the legacy Chinese filename from older installs. To wipe everything including the repo itself, delete the entire <code>$MuseRoot</code> folder (<code>Remove-Item $MuseRoot -Recurse -Force</code>), plus legacy <code>C:\MuseBridge</code> or <code>C:\jupyter-env</code> if cleaning up an older installation. If you plan to reinstall later, you can keep these folders.</li>
+  <li>(Optional) Sign out of Tailscale and uninstall it.</li>
+</ol>
+
+<div class="ok"><b>Reminder:</b> This tutorial only sets up a path for your own Muse to connect to your own PC. Never share your password or Tailscale access with someone else's Muse, and never install this on a PC you do not trust.</div>
+
+<div class="footer">MuseBridge — Tutorial</div>
+</body>
+</html>

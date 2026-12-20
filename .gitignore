@@ -1,0 +1,66 @@
+# Never commit secrets or local artifacts
+.env
+*.env
+.env.*
+!.env.example
+
+# Password files (Jupyter password, text-file handoff passwords)
+*password*
+*Password*
+*PASSWORD*
+*passwd*
+
+# Status flag files
+*.flag
+
+# Log files
+*.log
+*.log.*
+logs/
+
+# Tokens and keys
+*token*
+*Token*
+*TOKEN*
+*.pem
+*.key
+*.pfx
+*.p12
+
+# API key files
+*api_key*
+*apikey*
+
+# Local config files (contain IPs, usernames, paths, and other personal values)
+config.local.*
+*.local.json
+settings.local.*
+jupyter/config.json
+MuseBridgeTray.settings.json
+models.md
+RunLocalMuse.bat
+
+# Runtime state files
+watchdog_pause_until.txt
+watchdog_hb_state.txt
+watchdog_hb_state-*.txt
+heartbeat.txt
+heartbeat-*.txt
+failure_budget.json
+wmi-task-status.json
+EXIT.txt
+EXIT-*.txt
+*.status.json
+__pycache__/
+*.pyc
+
+# Local runtime, virtual environment, and sandbox workspace inside MuseForWindows
+MuseBridge/Tray/
+jupyter-env/
+workspace/
+
+# Build artifacts
+*.exe
+*.msi
+bin/
+obj/

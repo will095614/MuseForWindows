@@ -1,0 +1,5 @@
+name: "update-all"
+title: "Update All"
+description: "Use when: updating an existing MuseForWindows install to the latest repo, or checking whether it is current. Do not use for: first-time installation or repairing a broken bridge. Check the repo's latest commits, sweep all docs/skills/scripts/cloud-workspace files/machine state for drift beyond the diff, confirm the plan with the user, back up outside the install root, apply under a fixed overwrite standard (never overwrite settings/config/password/models.md or other user state; never cut the bridge from a kernel), rebuild only what changed, then verify with on-PC check-all, check-docs, remote driver login, and hidden-window audit, rolling back on failure."
+category: "Work and knowledge"
+include_in_prompt: true

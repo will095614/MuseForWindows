@@ -1,0 +1,5 @@
+name: "call-agy"
+title: "Call Agy"
+description: "Use when: the user chooses to dispatch a coding task to agy (Muse does not judge difficulty; no compute-escalation rule). Do not use for: local work the user did not ask to dispatch. Dispatch coding tasks to agy (Antigravity CLI): read cloud-workspace models.md to verify agy is enabled, run agy login --status headless, tell the user the signed-in account, ask which account to use (switching via logout -> login if needed), then ask for the model/tier (list options from models.md directly if not specified; never add --effort) and confirm the complete task list, write a prompt file and launch a headless WMI wrapper (ShowWindow=0 + -WindowStyle Hidden, zero PowerShell pop-ups), monitor long tasks with a 5-minute built-in check loop (clear when done; run short tasks in foreground), and run BOM-safe EXIT file acceptance checks with PID/commit/bytes evidence."
+category: "Work and knowledge"
+include_in_prompt: true
