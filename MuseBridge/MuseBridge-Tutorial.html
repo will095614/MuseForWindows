@@ -134,21 +134,30 @@ py -m venv "$MuseRoot\jupyter-env"
 New-Item -ItemType Directory -Force -Path "$MuseRoot\MuseBridge\Tray" | Out-Null
 &amp; C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe "/out:$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe" /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Windows.Forms.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Drawing.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Web.Extensions.dll /reference:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Management.dll "$MuseRoot\MuseBridge\MuseBridgeTray.cs"</code></pre></li>
   <li>Write the Tray settings file (<b>required—do not skip</b>) and verify both files exist. When the PC boots before you sign in, the Boot scheduled task from Step 6 launches Tray first; in that S4U environment, Windows may not tell Tray where your user profile folder is, causing Jupyter to miss your password config file—Tray and Jupyter are both running, but password login fails. Writing your user profile path into the settings file during installation avoids this, because you are signed in right now and <code>$env:USERPROFILE</code> is guaranteed to be right. In the same PowerShell window, paste:
+  <b>Paste exactly one of the two blocks below — the one for the mode you chose. Each block is complete as written; do not edit the <code>Mode</code> value by hand.</b>
+  <p><b>Full mode:</b></p>
   <pre><code>@{ UserProfile = $env:USERPROFILE; Mode = "full" } | ConvertTo-Json | Set-Content -Path "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.settings.json" -Encoding utf8
 Get-Content "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.settings.json"
 Test-Path "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"</code></pre>
+  <p><b>Sandbox mode:</b></p>
+  <pre><code>New-Item -ItemType Directory -Force -Path "$MuseRoot\workspace" | Out-Null
+@{ UserProfile = $env:USERPROFILE; Mode = "sandbox"; SandboxDir = "$MuseRoot\workspace" } | ConvertTo-Json | Set-Content -Path "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.settings.json" -Encoding utf8
+Get-Content "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.settings.json"
+Test-Path "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"
+Test-Path "$MuseRoot\workspace"</code></pre>
   <code>Get-Content</code> prints the file contents (<code>ConvertTo-Json</code> outputs multi-line indented JSON, not a single line), which should look like this:
   <pre><code>{
     "UserProfile": "C:\\Users\\&lt;your-username&gt;",
     "Mode": "full"
-}</code></pre>(with your own Windows username). <b>For sandbox mode:</b> write <code>Mode = "sandbox"</code> instead and create the workspace folder first (<code>New-Item -ItemType Directory -Force -Path "$MuseRoot\workspace"</code>); Tray then locks Jupyter's served root to that folder whatever <code>RootDir</code> says. <b>Do not type the JSON by hand</b>—<code>ConvertTo-Json</code> handles backslash escaping automatically, whereas typing it manually makes it easy to miss a <code>\</code> and break the file.</li>
+}</code></pre>(with your own Windows username). In sandbox mode the printed JSON shows <code>"Mode": "sandbox"</code> and a <code>"SandboxDir"</code> line instead; Tray then locks Jupyter's served root to that folder whatever <code>RootDir</code> says. If you pasted the wrong block, re-run this item with the correct one before continuing. <b>Do not type the JSON by hand</b>—<code>ConvertTo-Json</code> handles backslash escaping automatically, whereas typing it manually makes it easy to miss a <code>\</code> and break the file.</li>
 </ol>
 <p><b>What success looks like:</b> Compilation finishes with no errors, <code>Test-Path "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"</code> prints <code>True</code>, and <code>&lt;MuseForWindows&gt;\MuseBridge\Tray\MuseBridgeTray.settings.json</code> exists with <code>UserProfile</code> set to your user profile directory and <code>Mode</code> matching your choice (plus <code>&lt;MuseForWindows&gt;\workspace</code> created in sandbox mode).</p>
 <div class="warn"><b>What to do if it fails:</b> If it says <code>csc.exe</code> cannot be found, verify whether <code>C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe</code> exists; if .NET Framework 4.x is missing, install .NET Framework 4.8 Runtime (or enable .NET Framework 4.8 in "Turn Windows features on or off") and come back. If compilation fails saying a reference could not be found, check that all four <code>/reference:</code> arguments in the command above have complete paths and were not truncated or split across lines—paste the entire command at once, not in pieces. If compiling over an existing exe fails with file-in-use or access-denied, Tray is currently running: right-click the Tray icon in the bottom-right corner of the taskbar → "Exit (stop Jupyter &amp; Tailscale)" and confirm (note: this also runs <code>tailscale down</code> and disconnects Tailscale until Tray restarts), then re-run the compile command; if it says permission denied, verify PowerShell was opened as administrator. If Jupyter password login fails after a pre-login boot startup, check that the settings file still exists and that <code>UserProfile</code> matches your user folder; if it is missing or wrong, repair it by reading the existing file and updating only the <code>UserProfile</code> key (preserving <code>Mode</code>/<code>SandboxDir</code>/<code>RootDir</code>/<code>HasBootTask</code>/<code>Port</code>), while interactively signed in, then restart Tray from its menu.</div>
 
 <h3>Step 6: Create the Three Scheduled Tasks</h3>
 <p>Run this in an <b>administrator</b> PowerShell window (press <code>Win + X</code> and click "Windows PowerShell (Admin)" or "Terminal (Admin)"; if neither appears, find PowerShell in the Start menu, right-click → "Run as administrator", and click "Yes" on the UAC prompt). Each of the three scheduled tasks has one job: starting Tray 30 seconds after sign-in, launching Jupyter at boot before sign-in, and checking the Tray heartbeat every minute. <b>All three scheduled tasks must include <code>-Settings</code></b>: without it, Windows defaults to "do not start on battery, stop when switching to battery, and kill long-running tasks after 72 hours"—meaning Tray will not start when a laptop is on battery, and the long-running Boot task gets killed every 3 days (the watchdog will bring it back, but any running work at that moment is lost). <b>Note: the time limit must be written as <code>([TimeSpan]::Zero)</code>; writing <code>(TimeSpan.Zero)</code> throws an error</b>, so do not omit the square brackets. Set <code>$MuseRoot</code> and <code>$TrayExe</code> first, then paste and press Enter group by group in order:</p>
-<p><b>Mode difference:</b> Full mode uses <code>-RunLevel Highest</code> in all three groups below; <b>sandbox mode uses <code>-RunLevel Limited</code></b> in all three (change that one word in each group). Step 10's <code>check-all.ps1</code> verifies that every task's <code>RunLevel</code> matches the recorded <code>Mode</code>.</p>
+<p><b>Paste exactly one of the two sets below — the one for the mode you chose. Each set is complete as written; do not edit the <code>-RunLevel</code> word by hand.</b> The full-mode set registers all three tasks at <code>-RunLevel Highest</code>; the sandbox set registers all three at <code>-RunLevel Limited</code>. Step 10's <code>check-all.ps1</code> verifies that every task's <code>RunLevel</code> matches the recorded <code>Mode</code>, but it cannot tell which mode you originally chose — check <code>RunLevel</code> in the verification below against your chosen mode.</p>
+<p><b>Full mode (<code>-RunLevel Highest</code>):</b></p>
 <p><b>(1) MuseBridge-Login: Start Tray 30 seconds after sign-in</b></p>
 <pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
 $TrayExe = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"
@@ -172,6 +181,32 @@ $TrayExe = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"
 $actionWatchdog = New-ScheduledTaskAction -Execute $TrayExe -Argument "--watchdog"
 $triggerWatchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $principalWatchdog = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Highest
+$settingsWatchdog = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName "MuseBridge-Watchdog" -Action $actionWatchdog -Trigger $triggerWatchdog -Principal $principalWatchdog -Settings $settingsWatchdog -Force</code></pre>
+<p><b>Sandbox mode (<code>-RunLevel Limited</code>):</b></p>
+<p><b>(1) MuseBridge-Login: Start Tray 30 seconds after sign-in</b></p>
+<pre><code>$MuseRoot = "$env:USERPROFILE\MuseForWindows"   # or "C:\MuseForWindows"
+$TrayExe = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"
+$action = New-ScheduledTaskAction -Execute $TrayExe
+$trigger = New-ScheduledTaskTrigger -AtLogOn
+$trigger.Delay = "PT30S"
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName "MuseBridge-Login" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force</code></pre>
+<p><b>(2) MuseBridge-Boot: Start Jupyter headless at boot before sign-in</b></p>
+<pre><code>$MuseRoot = "$env:USERPROFILE\MuseForWindows"   # or "C:\MuseForWindows"
+$TrayExe = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"
+$actionBoot = New-ScheduledTaskAction -Execute $TrayExe -Argument "--headless"
+$triggerBoot = New-ScheduledTaskTrigger -AtStartup
+$principalBoot = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Limited
+$settingsBoot = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName "MuseBridge-Boot" -Action $actionBoot -Trigger $triggerBoot -Principal $principalBoot -Settings $settingsBoot -Force</code></pre>
+<p><b>(3) MuseBridge-Watchdog: Check the Tray heartbeat every minute</b></p>
+<pre><code>$MuseRoot = "$env:USERPROFILE\MuseForWindows"   # or "C:\MuseForWindows"
+$TrayExe = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.exe"
+$actionWatchdog = New-ScheduledTaskAction -Execute $TrayExe -Argument "--watchdog"
+$triggerWatchdog = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+$principalWatchdog = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType S4U -RunLevel Limited
 $settingsWatchdog = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
 Register-ScheduledTask -TaskName "MuseBridge-Watchdog" -Action $actionWatchdog -Trigger $triggerWatchdog -Principal $principalWatchdog -Settings $settingsWatchdog -Force</code></pre>
 <p>The watchdog trigger repeats every minute with no repetition duration, which means it repeats indefinitely—no intermediate placeholder task is needed. It uses the exact executable action (<code>$TrayExe --watchdog</code>), the same settings, and an S4U Principal (matching MuseBridge-Boot)—without S4U, the watchdog only runs after sign-in and cannot recover Boot if Boot crashes before sign-in. If you prefer manual sign-in after every reboot, you may skip group (2) MuseBridge-Boot and add <code>"HasBootTask": false</code> to <code>MuseBridgeTray.settings.json</code> so check-all does not flag it missing.</p>
