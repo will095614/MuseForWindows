@@ -2,7 +2,7 @@
 
 ## When to use
 
-Use this when the user chooses to dispatch a coding task to agy, such as "dispatch agy to write this" or "have agy fix this bug." Muse does not judge task difficulty, and there is no compute-escalation rule: whether a task goes to agy is the user's call, based on the output quality they want. Default local work runs directly via local Jupyter; dispatch to agy when the user asks for it. This skill only handles dispatching and acceptance checks; it does not write code itself.
+Use this when the user chooses to dispatch a coding task to agy, such as "dispatch agy to write this" or "have agy fix this bug." Muse does not judge task difficulty, and there is no compute-escalation rule: whether a task goes to agy is the user's call, based on the output quality they want. Default local work runs directly via local Jupyter. This skill only handles dispatching and acceptance checks; it does not write code itself.
 
 ## Reporting to the user
 

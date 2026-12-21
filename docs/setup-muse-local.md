@@ -126,7 +126,7 @@ Ask the user clearly which option they prefer—**run `call-init` only**, **run 
 
 ## Part 2: Daily local operations (after installation)
 
-Follow this section **after installation is complete** whenever Muse needs to work directly on the user's Windows PC (such as "run this on my PC", "check the files on my PC", running local commands/scripts, managing WMI long tasks, or cleaning up kernels). **Local work defaults to running directly via local Jupyter following these rules. Muse does not judge task difficulty, and there is no compute-escalation rule: whether a task goes to agy is the user's call, based on the output quality they want. Default local work runs directly via local Jupyter; dispatch to agy when the user asks for it.**
+Follow this section **after installation is complete** whenever Muse needs to work directly on the user's Windows PC (such as "run this on my PC", "check the files on my PC", running local commands/scripts, managing WMI long tasks, or cleaning up kernels). **Local work defaults to running directly via local Jupyter following these rules. Muse does not judge task difficulty, and there is no compute-escalation rule: whether a task goes to agy is the user's call, based on the output quality they want. Default local work runs directly via local Jupyter.**
 
 ### Inputs for daily local work
 

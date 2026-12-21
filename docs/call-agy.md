@@ -4,10 +4,10 @@ This document explains how to dispatch tasks headless to agy using `agy -p`: ask
 
 ## When to dispatch / when not to dispatch
 
-**Dispatching is the user's choice, not a difficulty judgment.** Muse does not judge task difficulty, and there is no compute-escalation rule: whether a task goes to agy is the user's call, based on the output quality they want. Default local work runs directly via local Jupyter; dispatch to agy when the user asks for it.
+**Dispatching is the user's choice, not a difficulty judgment.** Muse does not judge task difficulty, and there is no compute-escalation rule: whether a task goes to agy is the user's call, based on the output quality they want. Default local work runs directly via local Jupyter.
 
 - **Do not dispatch**: Small local tasks (writing small scripts, running commands, reading/writing local files) -- handle them directly via local Jupyter following [docs/setup-muse-local.md](setup-muse-local.md); do not dispatch a task and do not ask for a tier.
-- **Dispatch**: Dispatch to agy when the user asks for it. Muse does not judge task difficulty, and there is no compute-escalation rule: whether a task goes to agy is the user's call, based on the output quality they want. Default local work runs directly via local Jupyter; dispatch to agy when the user asks for it.
+- **Dispatch**: Dispatching to agy is the user's decision. Muse does not judge task difficulty, and there is no compute-escalation rule: whether a task goes to agy is the user's call, based on the output quality they want. Default local work runs directly via local Jupyter.
 
 By default, handle local work directly via local Jupyter rather than proactively suggesting agy; dispatch to agy only when the user chooses it. Each dispatch carries a fixed input-token overhead (system prompt, tools, rules/skills; no official fixed figure is published and it varies by version, model, and customizations — measure with `/context` or a one-line `agy -p` JSON usage report), making it suited for batch tasks rather than one-line requests.
 
