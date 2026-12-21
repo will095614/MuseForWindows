@@ -4,6 +4,10 @@
 
 > **Using this with Muse?** Paste this repo's URL (or upload the ZIP) to your Muse. **If you are Muse**, read the entry guide and global rules in [docs/muse-guide.md](docs/muse-guide.md) first before starting setup or running any workflow.
 
+![Muse, on your Windows PC — ask from your phone, Muse does the work on your PC](docs/images/how-it-works.png)
+
+*Phone status bar in the image above: "Every iPhone Status Bar / Indicator" by Anashkin Andrey (Figma Community), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
+
 ## What is MuseForWindows?
 
 MuseForWindows lets your cloud Muse securely connect to a local JupyterLab instance on your Windows PC over Tailscale so it can read/write files, run commands, and help you automate work on your machine.
@@ -40,6 +44,8 @@ Everything on your Windows PC lives inside **one** top-level `MuseForWindows` fo
 ```
 
 ## How it works
+
+![Architecture: Muse chat and Muse cloud VM connect through Tailscale to your Windows PC and JupyterLab](docs/images/architecture.png)
 
 ```text
 ┌─────────────────┐      Tailscale      ┌─────────────────────────────┐
@@ -91,6 +97,10 @@ See [docs/architecture.md](docs/architecture.md) and [docs/quota-routing.md](doc
 One thing to know: most of the default setup today is tied to Google's plans, since the three dispatch channels (`agy`, web Gemini, and AI Studio) are all Google services. Rules for other providers will be added over time, so the same setup can work with different subscriptions and accounts.
 
 ## Getting started
+
+![Getting started in three steps: paste the link and pick full or sandbox mode, follow the instructions, then use Muse like you always do](docs/images/getting-started.png)
+
+Already installed? Paste the link again and ask Muse to update.
 
 1. **Sit at your Windows PC** (with administrator access, a [Tailscale](https://login.tailscale.com/) account; the [Antigravity CLI (`agy`)](docs/install-steps.md#prerequisites--inputs) is optional, only for the agy dispatch channel).
 2. **Put this repo in one folder** on your PC—either download the ZIP from GitHub and extract to `C:\MuseForWindows` (or `%USERPROFILE%\MuseForWindows`; if extraction creates an inner `MuseForWindows-master` folder, move its contents up into the root), or clone it with git:
