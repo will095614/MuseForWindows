@@ -43,9 +43,7 @@ Then run the [safety check](../../docs/bridge-changes.md#check-first) with that 
 
 **Rebuild only what changed:**
 
-- **Tray,** if `MuseBridgeTray.cs` changed:
-  - *User at the PC (best):* they choose **Exit**, repeat the compile command in [Step 5](../../docs/install-steps.md#step-5-compile-tray-musebridgetrayexe-and-write-the-config-file), and start `RunLocalMuse.bat`. The compile command only; not the one that writes the settings.
-  - *Remote:* compile to `MuseBridgeTray.new.exe` first. Only if that works, start a separate hidden script that [pauses the watchdog](../../docs/bridge-changes.md#pause-the-watchdog), stops only Tray, swaps the file, puts the old one back if anything fails, removes the pause file, and starts `MuseBridge-Login`. Do not run `tailscale down`.
+- **Tray,** if `MuseBridgeTray.cs` changed. **Only with the user at the PC,** because a failed swap cuts off the bridge and nobody could fix it. They choose **Exit**, repeat the compile command in [Step 5](../../docs/install-steps.md#step-5-compile-tray-musebridgetrayexe-and-write-the-config-file) (only that command, not the one that writes the settings), and start `RunLocalMuse.bat`. If they are away, update everything else, leave the running Tray as it is, and tell them this one step is waiting for them. The old Tray keeps working until then.
 - **Tasks or firewall rules,** if their definitions changed. This needs administrator rights and must match the recorded mode.
 - **`RunLocalMuse.bat`,** if Step 8 changed. Write it as UTF-8 **without** a BOM and with Windows line endings, as Step 8 shows. `Set-Content -Encoding utf8` adds a BOM and breaks it.
 - **Command log:** if `muse_command_log.py --status` says off, run it with `--install` ([details](../../docs/tray.md#command-log)). An install from before this feature also needs Tray rebuilt to show the menu item. Tell the user their commands will now be recorded on their own PC, and leave it off if they do not want it.

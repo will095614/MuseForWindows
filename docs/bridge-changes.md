@@ -32,8 +32,8 @@ The bridge is already broken, so here it wants a part that is really failing, an
 
 Stopping Jupyter, Tray, the watchdog, or Tailscale from a kernel ends the only channel you have. Use one of these instead:
 
-- **User at the PC (best):** ask them to right-click Tray and choose **Restart Jupyter**, or **Exit** for work on Tray itself.
-- **Remote:** start a separate hidden script through WMI (see [local-work.md](local-work.md#long-tasks)). It must have its own `try`/`finally` that puts Tray, files, and the watchdog back, and must write a result file you read after reconnecting.
+- **The user is at the PC (best):** ask them to right-click Tray and choose **Restart Jupyter**, or **Exit** for work on Tray itself.
+- **The user is away:** wait for them if you can. **Never replace or rebuild Tray while they are away.** If Jupyter itself must restart before then, start a separate hidden script through WMI (see [local-work.md](local-work.md#long-tasks)). It must have its own `try`/`finally` that puts Jupyter and the watchdog back, and must write a result file you read after reconnecting.
 
 If the bridge does not come back, use [fix-bridge](../skills/fix-bridge/SKILL.md) or ask the user to look at the PC.
 
