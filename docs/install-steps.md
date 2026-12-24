@@ -159,14 +159,14 @@ The first two commands must both print version numbers, such as `Python 3.12.4` 
   ```
 
   After deleting and rebuilding, re-run the three verification commands in (b) of this section.
-- **`kernelspec list` shows `python3` pointing outside `<MuseForWindows>\jupyter-env`:** Usually an older environment like Anaconda previously registered a kernel of the same name in the user directory (`%APPDATA%\jupyter\kernels\python3`), shadowing this one. Fix it by moving that registration folder out of the `kernels` folder to disable it (moving is reversible and deletes no files; do not merely rename it inside `kernels`, because a renamed folder will still be registered as another kernel; Anaconda's own Jupyter uses its built-in kernels and is unaffected), then check again:
+- **`kernelspec list` shows `python3` pointing outside `<MuseForWindows>\jupyter-env`:** another Python, often Anaconda, registered a kernel of the same name for this Windows user. Leave that one alone; it belongs to the user's other work. The bridge ignores it, because Tray always prefers the kernel in `jupyter-env`. To check with the same preference:
 
   ```powershell
-  Move-Item "$env:APPDATA\jupyter\kernels\python3" "$env:APPDATA\jupyter\python3-kernelspec.bak"
+  $env:JUPYTER_PREFER_ENV_PATH = "1"
   & "$MuseRoot\jupyter-env\Scripts\jupyter.exe" kernelspec list
   ```
 
-  After moving it, `python3` should point under `<MuseForWindows>\jupyter-env`. If it points somewhere else (not the user directory above), do not blindly change it — show the `kernelspec list` output to Muse first so you can confirm which environment registered it before taking action. Already-running kernels are unaffected; newly created kernels will use the native environment.
+  If it still points outside, `jupyter-env` has no kernel of its own: repeat the `ipykernel install` line above.
 - **Virtual environment already exists and both `--version` commands work:** Skip creating it, run the `jupyterlab ipykernel` and `ipykernel install` lines (confirming JupyterLab and ipykernel are installed and the kernel is registered inside the virtual environment), then run the three verification commands in (b) of this section.
 
 ### (d) Re-running after a failure
@@ -179,10 +179,11 @@ After fixing, re-run **Step 3** (including deleting and rebuilding if incomplete
 
 ### (a) Commands
 
-Paste in PowerShell (set `$MuseRoot` first if you opened a new window):
+Paste all three lines together. The second one gives the bridge its own settings folder. **Without it, this would change the password of any Jupyter the user already has.**
 
 ```powershell
 $MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
+$env:JUPYTER_CONFIG_DIR = "$MuseRoot\MuseBridge\Tray\jupyter-home\config"
 & "$MuseRoot\jupyter-env\Scripts\jupyter.exe" lab password
 ```
 
@@ -190,29 +191,21 @@ It will ask you to enter a password (**no characters are shown while typing**) a
 
 ### (b) What success looks like
 
-After the two entries match, it prints `Wrote hashed password to ...` without errors. Next, verify that the hash was actually written by pasting:
+After the two entries match, it prints `Wrote hashed password to ...` with a path inside `<MuseForWindows>\MuseBridge\Tray\jupyter-home\config`. If the path is anywhere else, the second line was missed: paste all three again.
+
+Then check that it was saved, in the same window:
 
 ```powershell
-& "$MuseRoot\jupyter-env\Scripts\jupyter.exe" --config-dir
+Select-String -Path "$env:JUPYTER_CONFIG_DIR\jupyter_server_config.json" -Pattern "argon2:|sha1:" -Quiet
 ```
 
-It prints the Jupyter configuration directory (typically `C:\Users\<your-username>\.jupyter`). Open `jupyter_server_config.json` in that directory and confirm it contains `IdentityProvider` → `hashed_password` with a value starting with `argon2:` or `sha1:`. **The password is only considered set once the hash appears in this file** — simply finishing the command is not enough.
-
-Version reference (writing to the wrong file means Jupyter cannot read the password and login will keep failing):
-
-| jupyter_server version | Where the hash is written |
-|---|---|
-| 2 or higher | `IdentityProvider.hashed_password` in `jupyter_server_config.json` |
-| 1.x | `ServerApp.password` in `jupyter_server_config.json` |
-| jupyter_server not installed (legacy notebook) | `NotebookApp.password` in `jupyter_notebook_config.json` |
-
-Check version: `& "$MuseRoot\jupyter-env\Scripts\python.exe" -c "import jupyter_server; print(jupyter_server.__version__)"`.
+It must print `True`.
 
 ### (c) Common failures and fixes
 
 - **The two passwords entered do not match:** Re-run the command in this step and enter it again.
 - **You set a short password under 8 characters:** `jupyter lab password` will not reject it with an error, but for security please re-run this step and set a password of at least 8 characters.
-- **The hash does not appear in the config file:** `jupyter lab password` may not have written it. Check the version table above, inspect the corresponding file and field, and if it wrote to the wrong location, re-run this step.
+- **The check prints `False`, or says the path does not exist:** the password was not saved where the bridge looks. Open a new PowerShell window and repeat all three lines.
 - **Forgot the password or want to change it:** Re-running this step is the password-reset procedure — you do not need to redo other steps. The new password takes effect after Jupyter restarts (Tray menu, **Restart Jupyter**). Then repeat [Step 9](#step-9-pair-with-muse), or Muse cannot sign in.
 
 ### (d) Re-running after a failure
@@ -257,7 +250,7 @@ Test-Path "$MuseRoot\workspace"
 
 **All four references (`/reference`) must use full paths; passing filenames alone will fail to compile.** Also do not run just `csc /target:winexe` without references — it will not compile.
 
-Why the Tray config file is mandatory: when the PC boots before you sign in, Step 6's Boot scheduled task starts Tray first. In that S4U environment, Windows does not necessarily tell Tray where your user profile directory is, so Jupyter cannot find your password config file (`.jupyter\jupyter_server_config.json`), resulting in Tray and Jupyter running while password login fails. Writing your user profile path into `<MuseForWindows>\MuseBridge\Tray\MuseBridgeTray.settings.json` during installation solves this — because you are signed in during installation, `$env:USERPROFILE` is guaranteed to be right.
+Why the Tray config file is mandatory: when the PC boots before you sign in, Step 6's Boot scheduled task starts Tray first. In that S4U environment, Windows does not necessarily tell Tray where your user profile directory is, so Jupyter and the programs Muse runs would look in the wrong user folders. Writing your user profile path into `<MuseForWindows>\MuseBridge\Tray\MuseBridgeTray.settings.json` during installation solves this — because you are signed in during installation, `$env:USERPROFILE` is guaranteed to be right.
 
 The `Get-Content` command prints the file contents (`ConvertTo-Json` outputs multi-line indented JSON, not a single line), which should contain `"UserProfile": "C:\\Users\\<your-username>"` (with your own username). **Do not type the JSON by hand** — `ConvertTo-Json` handles backslash escaping automatically, whereas typing by hand can easily miss a `\` and break the file.
 
@@ -275,7 +268,7 @@ The `Get-Content` command prints the file contents (`ConvertTo-Json` outputs mul
 - **`csc.exe` not found:** Check whether `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` exists. If the system lacks .NET Framework 4.x, install .NET Framework 4.8 Runtime (or enable .NET Framework 4.8 in "Turn Windows features on or off") and re-run this step.
 - **Compile error says an assembly cannot be found:** Usually one of the `/reference` paths was mistyped or omitted. Paste the entire command above again verbatim without removing any references.
 - **Overwrite failed (file is locked) when recompiling over an existing `MuseBridgeTray.exe`:** Tray is currently running; exit it first before overwriting it. Right-click the Tray icon and choose `"Exit (stop Jupyter & Tailscale)"` and confirm: this stops Jupyter, writes `user_stopped.flag` (so the watchdog and auto-recovery will not bring it back), and runs `tailscale down` (which also disconnects other Tailscale work on this PC until Tray is restarted). If you run `Stop-Process -Force` directly without writing that flag, the watchdog may restart Tray mid-compile and lock the file again. Wait a few seconds after exiting, then re-run the `csc.exe` compile command and restart Tray via `MuseBridge-Login` or by double-clicking `RunLocalMuse.bat` in the MuseForWindows folder root. (When updating to a newer version in the future, you do not need to rewrite the config file — `UserProfile` does not change unless you switched Windows accounts.)
-- **Jupyter password login fails after pre-login boot:** First check whether `<MuseForWindows>\MuseBridge\Tray\MuseBridgeTray.settings.json` is still there and whether `UserProfile` inside it is your user profile folder (check with `Get-Content`). If it is missing or wrong, repair it while interactively signed in by reading the existing JSON and updating **only** the `UserProfile` key (preserving `Mode`, `SandboxDir`, `RootDir`, `HasBootTask`, `Port`, etc. — do not re-run the create-from-scratch command over an existing file, and **do not type the JSON by hand**): `$p = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.settings.json"; $s = if (Test-Path $p) { (Get-Content $p -Raw -Encoding UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json } else { [pscustomobject]@{} }; $s | Add-Member -NotePropertyName UserProfile -NotePropertyValue $env:USERPROFILE -Force; $s | ConvertTo-Json | Set-Content $p -Encoding utf8`, then restart Tray.
+- **Programs cannot find the user's files when nobody is signed in to Windows:** check whether `<MuseForWindows>\MuseBridge\Tray\MuseBridgeTray.settings.json` is still there and whether `UserProfile` inside it is your user profile folder (check with `Get-Content`). If it is missing or wrong, repair it while interactively signed in by reading the existing JSON and updating **only** the `UserProfile` key (preserving `Mode`, `SandboxDir`, `RootDir`, `HasBootTask`, `Port`, etc. — do not re-run the create-from-scratch command over an existing file, and **do not type the JSON by hand**): `$p = "$MuseRoot\MuseBridge\Tray\MuseBridgeTray.settings.json"; $s = if (Test-Path $p) { (Get-Content $p -Raw -Encoding UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json } else { [pscustomobject]@{} }; $s | Add-Member -NotePropertyName UserProfile -NotePropertyValue $env:USERPROFILE -Force; $s | ConvertTo-Json | Set-Content $p -Encoding utf8`, then restart Tray.
 
 ### (d) Re-running after a failure
 
@@ -840,4 +833,4 @@ If key expiry cannot be turned off, see [tailscale.md](tailscale.md#turn-off-key
 
 ### Complete removal checklist
 
-Removing the PC side does not remove everything. For a full removal also: delete the password file and `config.json` copies on Muse's side; reset or delete the Jupyter password hash under the user profile's `.jupyter` folder; remove the device from the Tailscale admin console (uninstalling locally does not remove the tailnet device record); and ask the user before removing Python or Tailscale themselves, since other work may use them. If the folder will not delete because files are locked, find the locking process first instead of force-deleting.
+Removing the PC side does not remove everything. For a full removal also: delete the password file and `config.json` copies on Muse's side; remove the device from the Tailscale admin console (uninstalling locally does not remove the tailnet device record); and ask the user before removing Python or Tailscale themselves, since other work may use them. Installs from before the bridge had its own settings kept its password in the user profile's `.jupyter` folder. That file may also belong to the user's own Jupyter, so ask before touching it. If the folder will not delete because files are locked, find the locking process first instead of force-deleting.

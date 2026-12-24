@@ -363,6 +363,7 @@ try {
     $kernelspecProblem = $null
     if ($venvOk) {
         try {
+            $env:JUPYTER_PREFER_ENV_PATH = '1'   # as Tray does
             $ksJson = & $VenvJupyter kernelspec list --json 2>$null | Out-String
             if ($LASTEXITCODE -ne 0) {
                 $kernelspecProblem = "jupyter kernelspec list failed (exit $LASTEXITCODE); re-run install-steps.md step 3"
@@ -433,6 +434,7 @@ try {
     $notes = @()
     if (Test-Path (Join-Path $trayDir 'watchdog_pause_until.txt')) { $notes += 'watchdog paused' }
     if (Test-Path (Join-Path $trayDir 'user_stopped.flag')) { $notes += 'user stopped flag present' }
+    if (-not (Test-Path -LiteralPath (Join-Path $TrayDir 'jupyter-home\config\jupyter_server_config.json'))) { $notes += "still shares settings with the user's own Jupyter (bridge-changes.md, Rebuild Tray)" }
     $recordConfig = Join-Path $VenvDir 'etc\ipython\ipython_kernel_config.py'
     if (-not (Test-Path -LiteralPath $recordConfig) -or -not (Select-String -LiteralPath $recordConfig -SimpleMatch 'muse_command_log' -Quiet)) { $notes += 'command record is off (optional; install-steps.md step 3 turns it on)' }
     $noteStr = if ($notes) { '; ' + ($notes -join '; ') } else { '' }

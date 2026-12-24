@@ -535,6 +535,7 @@ def check_tray(config_ports=None):
         try:
             ks = _run_headless(
                 [VENV_JUPYTER, "kernelspec", "list", "--json"],
+                env=dict(os.environ, JUPYTER_PREFER_ENV_PATH="1"),  # as Tray does
                 capture_output=True, text=True, errors="replace",
                 timeout=30,
             )
@@ -660,6 +661,10 @@ def check_tray(config_ports=None):
         notes.append("watchdog paused")
     if os.path.exists(os.path.join(tray_dir, "user_stopped.flag")):
         notes.append("user stopped flag present")
+    if not os.path.exists(os.path.join(
+            TRAY_DIR, "jupyter-home", "config", "jupyter_server_config.json")):
+        notes.append("still shares settings with the user's own Jupyter "
+                     "(bridge-changes.md, Rebuild Tray)")
     try:
         with open(os.path.join(VENV_DIR, "etc", "ipython", "ipython_kernel_config.py"),
                   encoding="utf-8", errors="replace") as f:

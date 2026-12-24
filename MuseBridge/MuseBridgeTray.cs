@@ -1,7 +1,7 @@
 ﻿// MuseBridgeTray.cs - MuseBridge runtime (system tray icon + watchdog)
 // Reads environment settings at runtime from MuseBridgeTray.settings.json in the same
 // directory (<MuseForWindows>\MuseBridge\Tray\; install step 5 must write the UserProfile
-// from install time so Jupyter finds its password file on pre-login S4U startup, with no
+// from install time so Jupyter runs with the right user folders on pre-login S4U startup, with no
 // hardcoded personal paths in source); unspecified keys or a missing file use built-in
 // defaults (unified single-folder layout: Tray in <MuseForWindows>\MuseBridge\Tray,
 // Jupyter auto-derived at <MuseForWindows>\jupyter-env from Tray's own directory, port 8888, root C:\).
@@ -36,6 +36,7 @@ using System.Management;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
@@ -1556,6 +1557,122 @@ namespace MuseBridgeTray
             return StartJupyterGuarded(logFile, out adopted, out conflict);
         }
 
+        // ---- The bridge's own Jupyter and IPython settings ----
+        // Kept in Tray\jupyter-home so the bridge and the user's own Jupyter
+        // never share a password, settings, or extensions, and so deleting
+        // the install folder leaves nothing behind.
+        public const string JupyterHomeName = "jupyter-home";
+        const string ServerConfigName = "jupyter_server_config.json";
+
+        // Returns the folder, or null to go on using the shared one (only
+        // when an older install keeps its password where it cannot be read
+        // from here; switching anyway would lock Muse out).
+        public static string PrepareJupyterHome(string baseDir, string sharedConfigDir, string logFile)
+        {
+            try
+            {
+                string home = Path.Combine(baseDir, JupyterHomeName);
+                string config = Path.Combine(home, "config");
+                Directory.CreateDirectory(home);
+                MakePrivate(home);
+                Directory.CreateDirectory(config);
+                Directory.CreateDirectory(Path.Combine(home, "runtime"));
+                Directory.CreateDirectory(Path.Combine(home, "ipython"));
+
+                string own = Path.Combine(config, ServerConfigName);
+                string section, key, hash;
+                if (ReadPasswordHash(own, out section, out key, out hash)) return home;
+
+                // First start after an update: bring the password over, so
+                // nobody has to set it or pair again. The user's own file is
+                // only read, and only the password is taken from it.
+                if (ReadPasswordHash(Path.Combine(sharedConfigDir, ServerConfigName), out section, out key, out hash))
+                {
+                    if (File.Exists(own)) { Log(logFile, "Bridge settings have no password; still using " + sharedConfigDir); return null; }
+                    Dictionary<string, object> inner = new Dictionary<string, object>();
+                    inner[key] = hash;
+                    Dictionary<string, object> outer = new Dictionary<string, object>();
+                    outer[section] = inner;
+                    File.WriteAllText(own, new JavaScriptSerializer().Serialize(outer), new UTF8Encoding(false));
+                    Log(logFile, "Copied the Jupyter password setting into the bridge's own folder");
+                    return home;
+                }
+                if (File.Exists(Path.Combine(sharedConfigDir, "jupyter_server_config.py")))
+                {
+                    Log(logFile, "Jupyter is set up in jupyter_server_config.py; still using " + sharedConfigDir +
+                        ". Set a password with install step 4 to separate the bridge.");
+                    return null;
+                }
+                Log(logFile, "No Jupyter password is set. Do install step 4.");
+                return home;
+            }
+            catch (Exception ex)
+            {
+                Log(logFile, "Could not prepare the bridge's own Jupyter folder, using the shared one: " + ex.GetType().Name);   // the message can quote the password setting
+                return null;
+            }
+        }
+
+        // Jupyter Server 2 keeps the hash in IdentityProvider.hashed_password,
+        // older versions in ServerApp.password.
+        static bool ReadPasswordHash(string file, out string section, out string key, out string hash)
+        {
+            section = key = hash = null;
+            if (!File.Exists(file)) return false;
+            Dictionary<string, object> root = new JavaScriptSerializer().DeserializeObject(File.ReadAllText(file)) as Dictionary<string, object>;
+            if (root == null) return false;
+            string[,] places = { { "IdentityProvider", "hashed_password" }, { "PasswordIdentityProvider", "hashed_password" }, { "ServerApp", "password" } };
+            for (int i = 0; i < places.GetLength(0); i++)
+            {
+                object inner, value;
+                if (!root.TryGetValue(places[i, 0], out inner)) continue;
+                Dictionary<string, object> d = inner as Dictionary<string, object>;
+                if (d == null || !d.TryGetValue(places[i, 1], out value) || !(value is string) || ((string)value).Length == 0) continue;
+                section = places[i, 0];
+                key = places[i, 1];
+                hash = (string)value;
+                return true;
+            }
+            return false;
+        }
+
+        // Only this account, Administrators, and SYSTEM. The folder holds the
+        // password hash and the keys of running kernels.
+        static void MakePrivate(string dir)
+        {
+            if (Directory.GetAccessControl(dir).AreAccessRulesProtected) return;
+            DirectorySecurity rules = new DirectorySecurity();
+            rules.SetAccessRuleProtection(true, false);
+            foreach (SecurityIdentifier who in new SecurityIdentifier[] {
+                WindowsIdentity.GetCurrent().User,
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
+            {
+                rules.AddAccessRule(new FileSystemAccessRule(who, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            }
+            Directory.SetAccessControl(dir, rules);
+        }
+
+        static void UseOwnSettings(ProcessStartInfo psi, string logFile)
+        {
+            string shared = psi.EnvironmentVariables["JUPYTER_CONFIG_DIR"];
+            if (string.IsNullOrEmpty(shared)) shared = Path.Combine(psi.EnvironmentVariables["USERPROFILE"] ?? "", ".jupyter");
+            string home = PrepareJupyterHome(BaseDir, shared, logFile);
+            if (home != null)
+            {
+                psi.EnvironmentVariables["JUPYTER_CONFIG_DIR"] = Path.Combine(home, "config");
+                psi.EnvironmentVariables["JUPYTER_RUNTIME_DIR"] = Path.Combine(home, "runtime");
+                psi.EnvironmentVariables["IPYTHONDIR"] = Path.Combine(home, "ipython");
+                // Settings the user made for their own Jupyter.
+                foreach (string name in new string[] { "JUPYTER_CONFIG_PATH", "JUPYTER_NO_CONFIG", "JUPYTER_TOKEN", "JUPYTERLAB_SETTINGS_DIR", "JUPYTERLAB_WORKSPACES_DIR" })
+                    psi.EnvironmentVariables.Remove(name);
+            }
+            // The python3 kernel always comes from jupyter-env, even if
+            // another Python registered one of the same name for this user.
+            psi.EnvironmentVariables["JUPYTER_PREFER_ENV_PATH"] = "1";
+        }
+
         static double lastBindFailLogSec = -10000;
 
         static Process StartJupyterProcess(string logFile)
@@ -1624,6 +1741,12 @@ namespace MuseBridgeTray
                 psi.EnvironmentVariables["TMP"] = UserProfile + @"\AppData\Local\Temp";
                 Log(logFile, "Adjusted child env USERPROFILE to " + UserProfile +
                     " (was " + (profile == null ? "(null)" : profile) + ")");
+            }
+            try { UseOwnSettings(psi, logFile); }
+            catch (Exception ex)
+            {
+                // Jupyter must still start: without it nobody can reach this PC.
+                Log(logFile, "Could not set the bridge's own Jupyter settings, using the shared ones: " + ex.GetType().Name);
             }
 
             Process p = new Process();
@@ -2458,8 +2581,8 @@ namespace MuseBridgeTray
         {
             try
             {
-                if (string.IsNullOrEmpty(Core.UserProfile)) return;
-                string dir = Path.Combine(Core.UserProfile, @"AppData\Roaming\jupyter\runtime");
+                // Only the bridge's own folder: the user's Jupyter has its own.
+                string dir = Path.Combine(Core.BaseDir, Core.JupyterHomeName, "runtime");
                 if (!Directory.Exists(dir)) return;
                 DateTime cutoff = DateTime.Now.AddDays(-7);
                 foreach (string pattern in new string[] { "jpserver-*.json", "kernel-*.json", "jpserver-*-open.html" })

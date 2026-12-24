@@ -26,7 +26,7 @@ Muse does the work itself. The Google channels ([google/routing.md](google/routi
 ```text
 <MuseForWindows>\               C:\MuseForWindows or %USERPROFILE%\MuseForWindows
 |- MuseBridge\                  Tray source and the browser tutorial
-|  `- Tray\                     (local) Tray program, settings, logs, password file, state files
+|  `- Tray\                     (local) Tray program, all settings, logs, password file, state files
 |- jupyter\                     connection helpers used by Muse
 |  `- config.json               (local) address and password file path
 |- jupyter-env\                 (local) Python environment and JupyterLab
@@ -36,7 +36,7 @@ Muse does the work itself. The Google channels ([google/routing.md](google/routi
 `- RunLocalMuse.bat             (local) manual start with a progress window
 ```
 
-Files marked (local) are never committed. Deleting the folder removes the program; the tasks, firewall rules, and password hash are removed in [Uninstall](install-steps.md#uninstall).
+Files marked (local) are never committed. Deleting the folder removes the program; the tasks and firewall rules are removed in [Uninstall](install-steps.md#uninstall).
 
 ## Two modes
 

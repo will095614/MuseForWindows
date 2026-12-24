@@ -35,11 +35,11 @@ Run the safety check in [bridge-changes.md](../../docs/bridge-changes.md#check-f
 | Red icon | Read the log for the cause, then the user chooses **Restart Jupyter** ([details](../../docs/tray.md#red-icon)) |
 | Nothing restarts after Exit | That is normal. The user starts Tray, or restarts the PC. |
 | Task missing or wrong | Repeat that task's commands in [Step 6](../../docs/install-steps.md#step-6-create-three-scheduled-tasks-requires-administrator-powershell) for the recorded mode |
-| Kernel uses another Python (Anaconda) | The kernelspec repair in [Step 3](../../docs/install-steps.md#step-3-create-the-virtual-environment-and-install-jupyterlab) |
+| Kernel uses another Python (Anaconda) | [Step 3](../../docs/install-steps.md#step-3-create-the-virtual-environment-and-install-jupyterlab), without touching the other Python |
 | Too many kernels | [Kernel cleanup](../../docs/jupyter.md#kernel-cleanup) |
 | Sandbox running as administrator | Correct Step 6 to `Limited`, exit Tray, and start it without administrator rights |
 
-**Wrong or missing `UserProfile`** (sign-in fails only before anyone has signed in to Windows): change that key and no other. Do it while the user is signed in, because before that Windows reports the wrong folder.
+**Wrong or missing `UserProfile`** (programs look in the wrong user folder when nobody has signed in to Windows): change that key and no other. Do it while the user is signed in, because before that Windows reports the wrong folder.
 
 ```powershell
 $p = '<MuseForWindows>\MuseBridge\Tray\MuseBridgeTray.settings.json'

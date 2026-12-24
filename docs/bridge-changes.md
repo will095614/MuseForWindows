@@ -45,6 +45,8 @@ Do this when `MuseBridgeTray.cs` is newer than the running program. The user mus
 2. They paste the compile command from [Step 5](install-steps.md#step-5-compile-tray-musebridgetrayexe-and-write-the-config-file). Only two lines: `$MuseRoot = ...` with their folder, and the one with `csc.exe`. The line after those writes the settings file and would wipe their choices.
 3. They start `RunLocalMuse.bat`.
 
+On its first start, a Tray that is new enough also gives the bridge [its own Jupyter settings](jupyter.md#separate-from-the-users-own-jupyter) and brings the password over. Sign in from your side afterwards to confirm it.
+
 If compiling fails, the old program is still there. Start it again and solve the error first. If Windows quarantines the new one, restore that one item from Protection history; never turn off Defender or SmartScreen. If the user is away, leave the old Tray running. It keeps working.
 
 ## Pause the watchdog

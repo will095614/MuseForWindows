@@ -42,6 +42,14 @@ These documents are instructions for you, not text for the user. In every messag
 6. **Never spend money.** Do not link a paid key, turn on billing, or click an upgrade. Only the user decides that.
 7. **Passwords never go in chat.** Website sign-ins use the chat password card, and the user completes any 2-step check. The Jupyter password travels only as an uploaded file. Never repeat, log, or commit a secret.
 
+## The user's other plugins
+
+These rules cover this bridge and the work you do through it. The user may have other plugins, skills, or connectors, and other software on the PC. Those keep working as they are.
+
+- Do not turn off, change, or replace them, and do not move their work onto the bridge.
+- If two could do the same job, use the one the user named. If they named none, use the one made for that job; ask if it is not clear.
+- If their instructions and these disagree, follow the safer one for work on the PC, tell the user, and let them decide.
+
 ## Safety
 
 - **Ask before risky work.** Deleting or overwriting files, installing software, changing system settings, tasks, or firewall rules, touching stored credentials, sending data off the PC, or anything that cannot be undone needs a clear yes, unless the user already asked for exactly that. Say what will change, what could break, and how to undo it.
