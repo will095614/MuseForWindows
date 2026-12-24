@@ -9,7 +9,7 @@ These are the owner's decisions. Do not change them during an update, a repair, 
 ## The bridge
 
 1. **Sign-in through a password card.** Muse's cloud browser has none of the user's sign-ins. The user types credentials into the chat's password card, Muse uses them without seeing them, and the user completes 2-step checks. ([Google](google/accounts.md), [Tailscale](tailscale.md#turn-off-key-expiry))
-2. **No installer, no version numbers, MIT licence, updates follow `master`.** The user pastes the link and Muse does the rest.
+2. **No installer, no version numbers, MIT licence, updates follow `master`.** The user pastes the link and Muse does the rest. `update-all` is an outline that starts from the online repo, so it does not go out of date and does not list what an update contains. ([update-all](../skills/update-all/SKILL.md))
 3. **One folder.** The program, the Python environment, and the settings sit together, so removing it is clean. ([layout](architecture.md#one-folder))
 4. **The Jupyter folder depends on the mode, and each mode has its own complete commands.** Full shows all of `C:\`; sandbox shows only the workspace. The two command sets in [install-steps.md](install-steps.md) repeat each other on purpose, so a user can paste one without mixing them up.
 5. **An administrator kernel in full mode, running before sign-in.** Muse can work after a restart with nobody signed in, from the web, the phone, or the desktop app. The official desktop app connects only after sign-in and cannot run commands; this project fills that gap.

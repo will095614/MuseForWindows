@@ -37,6 +37,16 @@ Stopping Jupyter, Tray, the watchdog, or Tailscale from a kernel ends the only c
 
 If the bridge does not come back, use [fix-bridge](../skills/fix-bridge/SKILL.md) or ask the user to look at the PC.
 
+## Rebuild Tray
+
+Do this when `MuseBridgeTray.cs` is newer than the running program. The user must be at the PC.
+
+1. They choose **Exit** in the Tray menu.
+2. They paste the compile command from [Step 5](install-steps.md#step-5-compile-tray-musebridgetrayexe-and-write-the-config-file). Only two lines: `$MuseRoot = ...` with their folder, and the one with `csc.exe`. The line after those writes the settings file and would wipe their choices.
+3. They start `RunLocalMuse.bat`.
+
+If compiling fails, the old program is still there. Start it again and solve the error first. If Windows quarantines the new one, restore that one item from Protection history; never turn off Defender or SmartScreen. If the user is away, leave the old Tray running. It keeps working.
+
 ## Pause the watchdog
 
 Write an ISO-8601 UTC time to `<MuseForWindows>\MuseBridge\Tray\watchdog_pause_until.txt`. It expires by itself after 15 minutes at most. Remove it when you finish.

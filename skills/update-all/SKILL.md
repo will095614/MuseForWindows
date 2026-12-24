@@ -1,76 +1,62 @@
 # update-all: Bring an Install Up to Date
 
-> **Covers:** comparing an existing install with the latest repo, backing it up, updating it, checking it, and undoing it.
-> **Does not cover:** a first install ([setup-muse-local.md](../../docs/setup-muse-local.md)), a broken bridge ([fix-bridge](../fix-bridge/SKILL.md) first), or the rules for touching the bridge ([bridge-changes.md](../../docs/bridge-changes.md)).
+> **Covers:** the order of an update, and the rules that hold for every update, whatever it contains.
+> **Does not cover:** the steps for any one part. The latest documents in the online repo say those. Also not a first install ([setup-muse-local.md](../../docs/setup-muse-local.md)) or a broken bridge ([fix-bridge](../fix-bridge/SKILL.md) first).
 > **Read when:** the user asks to update, or whether the install is current.
 
 **Tell the user:** what is different now and what that changes for them, anything they must decide or do, and where the backup is. Do not list things that did not change.
 
-Every update is different. Follow the five stages in order and let the evidence decide what to touch.
+This is an outline on purpose. What an update contains changes every time, so nothing here lists files, features, or commands. Work those out from the online repo each time.
 
-**Use the newest copy of this file.** The one on the PC or in your workspace may be old and miss steps that this update needs. Read `skills/update-all/SKILL.md` from the latest `master` first, and follow that one.
+## 1. Look at the online repo first
 
-## 1. See what is new
+Before you look at the PC, open the latest `master` of [the online repo](https://github.com/will095614/MuseForWindows), or the fork this install came from. Do not work from memory, or from the copies on the PC or in your workspace: they are the old version.
 
-1. **Git install:** run `git -c safe.directory=<install-root> fetch` hidden, then compare with `origin/master` (`git log --oneline`, `git diff --stat`). **ZIP install:** there is no recorded version, so compare the files with a fresh copy of `master`.
-2. Group the changes: documents and skills, Tray, scripts, Jupyter helpers, install steps, launcher.
+1. **Read the online copy of this file** and follow that one if it differs.
+2. **Read what changed** since the installed version: the commits, and the files they touch. If you cannot tell which version is installed, compare the files themselves.
+3. **For each change, read the online document that covers it.** That document, not this one, says how the part is installed, rebuilt, turned on, or checked.
 
-## 2. Compare everything, not only the changes
+If you cannot reach the online repo, stop and say so. Never update from a partial or old copy.
 
-New commits do not show what has drifted on this PC. Compare the repo with both the PC and Muse's cloud workspace.
+## 2. Compare it with this install
 
-- **Documents and skills:** same text, with no leftovers from removed files.
-- **Scripts and helpers:** `scripts/*` and `jupyter/*` on the PC, and Muse's own copies of `driver.py`, `kernel.py`, `cleanup-kernels.py`, and `check-all.py`. If Muse's copies are old, update them before using `cleanup-kernels.py`: older versions delete other programs' kernels.
-- **Tray:** compare the content of `MuseBridgeTray.cs`, not its date, and see whether the program is older than its source.
-- **`RunLocalMuse.bat`:** compare with [Step 8](../../docs/install-steps.md#step-8-create-runlocalmusebat-in-the-museforwindows-folder), which is its only source.
-- **Windows itself:** tasks and their settings and run level, firewall rules, the Python environment and its kernel, and the keys in the Tray settings. A change in a document can require a change here even when no script changed.
-- **`models.md` and `config.json`:** the user's own records. Never replace them. If the format is out of date, offer to run `call-init` again.
-- **Old files:** Desktop launchers, `MuseBridge.lnk` in Startup, and documents the repo no longer has. List them; delete only with a yes.
+Commits show what changed in the repo, not what is different here. Compare everything the online repo describes with what exists now, in all three places:
 
-If nothing differs, say it is current and stop.
+- the files on the PC,
+- your own copies in the cloud workspace,
+- Windows itself, for anything the documents set up there.
 
-**Tell the user what will change and wait for a yes.** Stop and ask if anything is unclear, if they edited a project file, if the git history has split, or if there are files you do not recognise.
+Note what is outdated, missing, left over from an older version, or edited by the user. If nothing differs, say it is current and stop.
 
-## 3. Back up
+## 3. Agree with the user
 
-Copy what you are about to change to a new folder **outside** the install, such as `<MuseForWindows>-backup-<YYYYMMDD-HHMMSS>`. Always include the Tray settings, `jupyter\config.json`, and `RunLocalMuse.bat`, and include `MuseBridgeTray.exe` if you will rebuild it. Skip `jupyter-env` unless you will rebuild it. Back up the files you will change in Muse's workspace too. Never put a password file in a shared or synced folder.
+Say what will change, what it means for them, and which steps need them. **Wait for a yes.**
 
-Then run the [safety check](../../docs/bridge-changes.md#check-first) with that folder. Go on only if it says `GO`. An install from before this check existed does not have the script: confirm the same three things yourself (healthy bridge, matching backup, no work in progress).
+- Something new that records, shares, costs money, or changes access is their choice. Explain it and let them say no.
+- Stop and ask if anything is unclear, if they edited a project file, if the history has split, or if you find files you do not recognise.
+- Offer to remove leftovers. Delete them only with a yes.
 
-## 4. Update
+## 4. Back up
 
-**Never overwrite what belongs to the user:** the Tray settings, both `config.json` files, password files, `models.md`, `.muse-kernels\`, logs, `workspace\`, and anything they added. If a new setting exists, [add only that key](../../docs/bridge-changes.md#change-settings-without-losing-any). Never change the mode or a task's run level.
+Copy everything you are about to change, on the PC and in your workspace, to a new dated folder outside the install. Keep passwords out of shared or synced folders. Then run the [safety check](../../docs/bridge-changes.md#check-first), and go on only if it allows it. If the install is too old to have that check, confirm the same points yourself.
 
-**Replace project files whole.** On a clean git install, use `git -c safe.directory=<install-root> pull --ff-only`. Otherwise copy from a verified download. Do not blend old and new text, and never use `git restore` or `git reset --hard` to force it.
+## 5. Update
 
-**Rebuild only what changed:**
+- **The user's things stay.** Settings, passwords, pairing, records, logs, and their own files are never overwritten. As a guide, whatever the online `.gitignore` excludes belongs to this PC. If a setting is new, [add only that one](../../docs/bridge-changes.md#change-settings-without-losing-any).
+- **Project files are replaced whole.** Do not blend old and new text, and do not force it by throwing away local changes.
+- **What is built from project files is built again** when its source changed, by the step in the online install guide that makes it.
+- **Touch only what this update needs.**
+- **Do not cut your own connection.** Anything that stops or replaces part of the bridge follows [bridge-changes.md](../../docs/bridge-changes.md). If a step needs the user at the PC and they are away, do the rest and tell them what is waiting.
+- **Do not "fix" the design.** What the online [design.md](../../docs/design.md) lists is intended. If your comparison suggests undoing one, report it and leave it.
 
-- **Tray,** if `MuseBridgeTray.cs` changed. **Only with the user at the PC,** because a failed swap cuts off the bridge and nobody could fix it. They choose **Exit**, repeat the compile command in [Step 5](../../docs/install-steps.md#step-5-compile-tray-musebridgetrayexe-and-write-the-config-file) (only that command, not the one that writes the settings), and start `RunLocalMuse.bat`. If they are away, update everything else, leave the running Tray as it is, and tell them this one step is waiting for them. The old Tray keeps working until then.
-- **Tasks or firewall rules,** if their definitions changed. This needs administrator rights and must match the recorded mode.
-- **`RunLocalMuse.bat`,** if Step 8 changed. Write it as UTF-8 **without** a BOM and with Windows line endings, as Step 8 shows. `Set-Content -Encoding utf8` adds a BOM and breaks it.
-- **Command log:** if `muse_command_log.py --status` says off, run it with `--install` ([details](../../docs/tray.md#command-log)). An install from before this feature also needs Tray rebuilt to show the menu item. Tell the user their commands will now be recorded on their own PC, and leave it off if they do not want it.
-- **Python environment:** otherwise leave it alone unless its requirements changed.
+## 6. Check, or undo
 
-**Do not "fix" the design.** Anything in [design.md](../../docs/design.md) is intended. If your comparison suggests undoing one, report it and leave it.
+Run every check the online repo provides, sign in from your side, and try the things this update changed. If a check fails, read its message: it says whether the update failed or something only needs tidying.
 
-## 5. Check, or undo
-
-1. `scripts/check-all.ps1` on the PC: every bridge part passes. `SKIP` for the optional agy line is fine.
-2. `python scripts/check-docs.py`: passes. `Tracked artifacts` shows `SKIP` on a ZIP install, and `Old files` lists documents to offer to delete.
-3. Sign in from your side with the updated `driver.py`, and run a small command with the updated `kernel.py`.
-4. Try the specific things this update changed.
-5. Confirm [nothing popped up](../fix-bridge/SKILL.md#did-anything-pop-up-on-the-users-screen).
-
-**If something fails** and you can still connect, restore the backup for that part, on both sides if needed, check again, and say what was undone. **If the bridge itself is down,** stop, give the user the exact backup folder, and guide them at the PC. Never leave it half updated.
+**If the update failed** and you can still connect, restore the backup for that part on every side you changed, check again, and say what was undone. **If the bridge itself is down,** stop, give the user the exact backup folder, and guide them at the PC. Never leave it half updated.
 
 Keep the backup unless the user says to delete it.
 
-## Problems
-
-- **`csc.exe` missing or the compile fails:** stop before touching the running Tray. On an ARM PC, confirm the compiler path first.
-- **Windows quarantines the new Tray:** restore that one item from Protection history, or put the old one back. Never turn off Defender or SmartScreen.
-- **The download fails:** stop at stage 1. Never update from a partial copy.
-
 ## Done when
 
-The user agreed to the changes, a backup exists, the checks pass on both sides or everything was put back, and their settings and passwords are untouched.
+The install matches the online repo or the user knows what is still waiting, the checks pass on both sides, and their settings and passwords are untouched.
