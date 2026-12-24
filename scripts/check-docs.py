@@ -77,6 +77,15 @@ LOCAL_IGNORED_BASENAME_GLOBS = (
     "models.md",
 )
 
+# Files older versions shipped and this one does not. A ZIP update copies new
+# files over old ones and leaves these behind; that is not a failed update.
+RETIRED_FILES = {
+    "docs/call-agy.md": "skills/call-agy/SKILL.md",
+    "docs/call-gemini-web.md": "skills/call-gemini-web/SKILL.md",
+    "docs/desktop-automation.md": "docs/google/desktop-automation.md",
+    "docs/quota-routing.md": "docs/google/routing.md",
+}
+
 results = []
 
 
@@ -825,6 +834,12 @@ def check_tutorial_commands():
 
 def main():
     files = walk_repo()
+    leftovers = [f for f in files if f in RETIRED_FILES]
+    if leftovers:
+        files = [f for f in files if f not in RETIRED_FILES]
+        record("Old files", "NOTE", "left from an older version, not checked: %s. "
+               "Nothing uses them; they can be deleted once the user agrees"
+               % ", ".join("%s (now %s)" % (f, RETIRED_FILES[f]) for f in leftovers))
     check_links(files)
     check_skills_and_refs(files)
     check_encoding_cjk_json(files)

@@ -8,6 +8,8 @@
 
 Every update is different. Follow the five stages in order and let the evidence decide what to touch.
 
+**Use the newest copy of this file.** The one on the PC or in your workspace may be old and miss steps that this update needs. Read `skills/update-all/SKILL.md` from the latest `master` first, and follow that one.
+
 ## 1. See what is new
 
 1. **Git install:** run `git -c safe.directory=<install-root> fetch` hidden, then compare with `origin/master` (`git log --oneline`, `git diff --stat`). **ZIP install:** there is no recorded version, so compare the files with a fresh copy of `master`.
@@ -54,7 +56,7 @@ Then run the [safety check](../../docs/bridge-changes.md#check-first) with that 
 ## 5. Check, or undo
 
 1. `scripts/check-all.ps1` on the PC: every bridge part passes. `SKIP` for the optional agy line is fine.
-2. `python scripts/check-docs.py`: passes. `Tracked artifacts` shows `SKIP` on a ZIP install.
+2. `python scripts/check-docs.py`: passes. `Tracked artifacts` shows `SKIP` on a ZIP install, and `Old files` lists documents to offer to delete.
 3. Sign in from your side with the updated `driver.py`, and run a small command with the updated `kernel.py`.
 4. Try the specific things this update changed.
 5. Confirm [nothing popped up](../fix-bridge/SKILL.md#did-anything-pop-up-on-the-users-screen).
