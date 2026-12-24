@@ -109,7 +109,41 @@ def running_tasks(procs):
             found.append("a long task (process %s)" % p["pid"])
         elif name == "agy.exe" and re.search(r"\s-p\b", cmd):
             found.append("an agy run (process %s)" % p["pid"])
+    # Tasks started without -Wait leave no watcher, only their record.
+    alive = {}
+    for p in procs:
+        alive[p["pid"]] = p.get("started") or ""
+    for t in recorded_tasks():
+        if _same_time(alive.get(t.get("pid")), t.get("t")):
+            found.append("a long task (process %s)" % t["pid"])
     return found
+
+
+def recorded_tasks():
+    """Tasks in the command record that were started without a watcher."""
+    tasks = []
+    for name in ("muse-commands.log.1", "muse-commands.log"):
+        try:
+            with open(os.path.join(TRAY_DIR, name), encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    if '"nowait"' in line:
+                        try:
+                            tasks.append(json.loads(line))
+                        except ValueError:
+                            pass
+        except OSError:
+            pass
+    return tasks
+
+
+def _same_time(started, recorded):
+    """Process numbers are reused, so the start time must match too."""
+    try:
+        a, b = (datetime.datetime.fromisoformat(str(x).replace("Z", "+00:00"))
+                for x in (started, recorded))
+    except ValueError:
+        return False
+    return abs((b - a).total_seconds()) < 60
 
 
 def busy_kernels(my_kernel):

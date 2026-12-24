@@ -660,6 +660,14 @@ def check_tray(config_ports=None):
         notes.append("watchdog paused")
     if os.path.exists(os.path.join(tray_dir, "user_stopped.flag")):
         notes.append("user stopped flag present")
+    try:
+        with open(os.path.join(VENV_DIR, "etc", "ipython", "ipython_kernel_config.py"),
+                  encoding="utf-8", errors="replace") as f:
+            recording = "muse_command_log" in f.read()
+    except OSError:
+        recording = False
+    if not recording:
+        notes.append("command record is off (optional; install-steps.md step 3 turns it on)")
     detail = ""
     if notes:
         detail = "; " + "; ".join(notes)

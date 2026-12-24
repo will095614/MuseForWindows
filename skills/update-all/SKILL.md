@@ -18,7 +18,7 @@ Every update is different. Follow the five stages in order and let the evidence 
 New commits do not show what has drifted on this PC. Compare the repo with both the PC and Muse's cloud workspace.
 
 - **Documents and skills:** same text, with no leftovers from removed files.
-- **Scripts and helpers:** `scripts/*` and `jupyter/*` on the PC, and Muse's own copies of `driver.py`, `kernel.py`, `cleanup-kernels.py`, and `check-all.py`.
+- **Scripts and helpers:** `scripts/*` and `jupyter/*` on the PC, and Muse's own copies of `driver.py`, `kernel.py`, `cleanup-kernels.py`, and `check-all.py`. If Muse's copies are old, update them before using `cleanup-kernels.py`: older versions delete other programs' kernels.
 - **Tray:** compare the content of `MuseBridgeTray.cs`, not its date, and see whether the program is older than its source.
 - **`RunLocalMuse.bat`:** compare with [Step 8](../../docs/install-steps.md#step-8-create-runlocalmusebat-in-the-museforwindows-folder), which is its only source.
 - **Windows itself:** tasks and their settings and run level, firewall rules, the Python environment and its kernel, and the keys in the Tray settings. A change in a document can require a change here even when no script changed.
@@ -48,7 +48,8 @@ Then run the [safety check](../../docs/bridge-changes.md#check-first) with that 
   - *Remote:* compile to `MuseBridgeTray.new.exe` first. Only if that works, start a separate hidden script that [pauses the watchdog](../../docs/bridge-changes.md#pause-the-watchdog), stops only Tray, swaps the file, puts the old one back if anything fails, removes the pause file, and starts `MuseBridge-Login`. Do not run `tailscale down`.
 - **Tasks or firewall rules,** if their definitions changed. This needs administrator rights and must match the recorded mode.
 - **`RunLocalMuse.bat`,** if Step 8 changed. Write it as UTF-8 **without** a BOM and with Windows line endings, as Step 8 shows. `Set-Content -Encoding utf8` adds a BOM and breaks it.
-- **Python environment:** leave it alone unless its requirements changed.
+- **Command log:** if `muse_command_log.py --status` says off, run it with `--install` ([details](../../docs/tray.md#command-log)). An install from before this feature also needs Tray rebuilt and Jupyter restarted. Tell the user their commands will now be recorded on their own PC, and leave it off if they do not want it.
+- **Python environment:** otherwise leave it alone unless its requirements changed.
 
 **Do not "fix" the design.** Anything in [design.md](../../docs/design.md) is intended. If your comparison suggests undoing one, report it and leave it.
 

@@ -53,6 +53,7 @@ Neither mode is a filesystem jail. Details and switching: [bridge-changes.md](br
 - **Before sign-in:** `MuseBridge-Boot` starts Jupyter with no window, so the PC is reachable at the Windows sign-in screen.
 - **After sign-in:** `MuseBridge-Login` starts Tray 30 seconds later, and Tray takes over.
 - **All the time:** `MuseBridge-Watchdog` looks every minute and restarts Tray after two checks with no sign of life. Tray restarts Jupyter about 7 seconds after a crash.
+- **What ran:** every command is written to a [log on the PC](tray.md#command-log) that the user can open from Tray.
 - **When the user chooses Exit:** Jupyter and Tailscale both stop, and nothing restarts them until the user starts Tray or the PC restarts.
 
 More: [tray.md](tray.md).

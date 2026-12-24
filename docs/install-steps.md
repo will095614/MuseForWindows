@@ -119,15 +119,18 @@ py -m venv "$MuseRoot\jupyter-env"
 & "$MuseRoot\jupyter-env\Scripts\python.exe" -m pip install --quiet --upgrade pip
 & "$MuseRoot\jupyter-env\Scripts\python.exe" -m pip install --quiet jupyterlab ipykernel
 & "$MuseRoot\jupyter-env\Scripts\python.exe" -m ipykernel install --prefix "$MuseRoot\jupyter-env" --name python3
+& "$MuseRoot\jupyter-env\Scripts\python.exe" "$MuseRoot\jupyter\muse_command_log.py" --install
 ```
 
 The first command sets the single root folder, the second creates the virtual environment inside it, the third upgrades pip, the fourth installs JupyterLab and ipykernel, and the fifth registers the virtual environment's Python as a kernel (registered inside the virtual environment rather than the user directory). The initial download and installation take a few minutes; having no output for a while is normal, so wait for it to finish.
 
 The point of this step is native Jupyter: both the server and the kernel run from `<MuseForWindows>\jupyter-env`, without mixing in Jupyter from other environments (such as Anaconda).
 
+The last line turns on the command record, so you can later see what Muse ran: right-click the Tray icon and choose **View command log**. What it keeps: [tray.md](tray.md#command-log).
+
 ### (b) What success looks like
 
-All commands complete with no errors. Next, verify that the virtual environment is intact and the kernel is native by pasting:
+All commands complete with no errors, and the last one says `Command record: on`. Next, verify that the virtual environment is intact and the kernel is native by pasting:
 
 ```powershell
 & "$MuseRoot\jupyter-env\Scripts\python.exe" --version
@@ -152,6 +155,7 @@ The first two commands must both print version numbers, such as `Python 3.12.4` 
   & "$MuseRoot\jupyter-env\Scripts\python.exe" -m pip install --quiet --upgrade pip
   & "$MuseRoot\jupyter-env\Scripts\python.exe" -m pip install --quiet jupyterlab ipykernel
   & "$MuseRoot\jupyter-env\Scripts\python.exe" -m ipykernel install --prefix "$MuseRoot\jupyter-env" --name python3
+  & "$MuseRoot\jupyter-env\Scripts\python.exe" "$MuseRoot\jupyter\muse_command_log.py" --install
   ```
 
   After deleting and rebuilding, re-run the three verification commands in (b) of this section.

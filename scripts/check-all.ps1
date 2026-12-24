@@ -433,6 +433,8 @@ try {
     $notes = @()
     if (Test-Path (Join-Path $trayDir 'watchdog_pause_until.txt')) { $notes += 'watchdog paused' }
     if (Test-Path (Join-Path $trayDir 'user_stopped.flag')) { $notes += 'user stopped flag present' }
+    $recordConfig = Join-Path $VenvDir 'etc\ipython\ipython_kernel_config.py'
+    if (-not (Test-Path -LiteralPath $recordConfig) -or -not (Select-String -LiteralPath $recordConfig -SimpleMatch 'muse_command_log' -Quiet)) { $notes += 'command record is off (optional; install-steps.md step 3 turns it on)' }
     $noteStr = if ($notes) { '; ' + ($notes -join '; ') } else { '' }
 
     # failure_budget.json: the Tray writes it on the FIRST auto-restart

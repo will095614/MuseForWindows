@@ -71,7 +71,7 @@ $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @
 - **Back up before you overwrite or delete a user's file,** and check the backup. There is no recycle bin here.
 - **File locked:** say which program has it open. Do not close the user's programs.
 - **OneDrive placeholder:** make sure the file is downloaded before you edit it.
-- Read password files only to sign in. Never copy one or print it.
+- Read password files only to sign in. Never copy one or print it, and never type a secret into a command: commands are kept in a [log the user can open](tray.md#command-log).
 
 ## If the connection drops mid-task
 

@@ -18,6 +18,7 @@
 // Heartbeat and watchdog state files are written separately by headless/UI mode (filename includes mode, content includes PID).
 // Failure budget is stored in failure_budget.json (written on the first recorded failure); hitting the
 // 24h auto-restart failure limit (10) enters the "Needs attention" state until a user restarts manually.
+// "View command log" shows muse-commands.log, written by jupyter/muse_command_log.py and jupyter/wmi-run.ps1.
 // Logs rotate over 1MB (.1 backup). Jupyter auto-restarts within seconds after a crash;
 // 3 consecutive quick failures trigger a 10-minute cooldown before retrying.
 // Build: compile with .NET Framework csc.exe (built into Windows 10/11 via .NET Framework 4.x, no Visual Studio needed)
@@ -1919,6 +1920,376 @@ namespace MuseBridgeTray
         }
     }
 
+    // One command in the record written by jupyter/muse_command_log.py and
+    // jupyter/wmi-run.ps1 (one JSON object per line; a start and an end).
+    class CommandEntry
+    {
+        public string Id = "";
+        public DateTime StartUtc;
+        public string Source = "";
+        public string Kind = "";
+        public string Code = "";
+        public bool Cut;
+        public bool Silent;
+        public int Pid;
+        public bool Ended;
+        public bool? Ok;
+        public long Ms = -1;
+        public string Error = "";
+        public bool StillRunning;
+        public bool NotWatched;   // a long task started without -Wait
+
+        public string Result
+        {
+            get
+            {
+                if (!Ended) return StillRunning ? "Running" : NotWatched ? "Ended, not watched" : "No end recorded";
+                if (Ok == true) return "OK";
+                if (Ok == null) return "Unknown";
+                return Error.Length > 0 ? "Failed: " + Error : "Failed";
+            }
+        }
+
+        public string Took
+        {
+            get
+            {
+                if (!Ended || Ms < 0) return "";
+                if (Ms < 1000) return Ms + " ms";
+                if (Ms < 60000) return (Ms / 1000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " s";
+                return (Ms / 60000) + " min " + ((Ms / 1000) % 60) + " s";
+            }
+        }
+
+        public string FirstLine
+        {
+            get
+            {
+                string[] lines = Code.Replace("\r", "").Split('\n');
+                string first = "";
+                foreach (string l in lines) { if (l.Trim().Length > 0) { first = l.Trim(); break; } }
+                if (first.Length > 300) first = first.Substring(0, 300);
+                return lines.Length > 1 ? first + "   (+" + (lines.Length - 1) + " lines)" : first;
+            }
+        }
+    }
+
+    static class CommandLog
+    {
+        public const string FileName = "muse-commands.log";
+
+        public static List<CommandEntry> Load(string dir)
+        {
+            List<CommandEntry> list = new List<CommandEntry>();
+            Dictionary<string, CommandEntry> byId = new Dictionary<string, CommandEntry>();
+            JavaScriptSerializer json = new JavaScriptSerializer();
+            foreach (string name in new string[] { FileName + ".1", FileName })
+            {
+                string path = Path.Combine(dir, name);
+                if (!File.Exists(path)) continue;
+                // Share everything: the kernels keep writing while this is open.
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader r = new StreamReader(fs, Encoding.UTF8))
+                {
+                    string line;
+                    while ((line = r.ReadLine()) != null)
+                    {
+                        try { AddLine(json.DeserializeObject(line) as Dictionary<string, object>, list, byId); }
+                        catch { }   // a half-written or damaged line
+                    }
+                }
+            }
+            foreach (CommandEntry c in list) { if (!c.Ended) c.StillRunning = IsRunning(c); }
+            list.Reverse();
+            return list;
+        }
+
+        static void AddLine(Dictionary<string, object> d, List<CommandEntry> list, Dictionary<string, CommandEntry> byId)
+        {
+            if (d == null) return;
+            string id = Text(d, "id");
+            string ev = Text(d, "ev");
+            if (id.Length == 0) return;
+            if (ev == "start")
+            {
+                CommandEntry c = new CommandEntry();
+                c.Id = id;
+                c.StartUtc = DateTime.Parse(Text(d, "t"), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal);
+                c.Source = Text(d, "who");
+                c.Kind = Text(d, "kind") == "task" ? "Long task" : "Command";
+                c.Code = Text(d, "code");
+                c.Cut = d.ContainsKey("cut");
+                c.Silent = d.ContainsKey("silent");
+                c.NotWatched = d.ContainsKey("nowait");
+                object pid;
+                if (d.TryGetValue("pid", out pid) && pid != null) c.Pid = Convert.ToInt32(pid);
+                byId[id] = c;
+                list.Add(c);
+            }
+            else if (ev == "end")
+            {
+                CommandEntry c;
+                if (!byId.TryGetValue(id, out c)) return;   // its start was rotated away
+                object ok, ms;
+                c.Ended = true;
+                if (d.TryGetValue("ok", out ok) && ok is bool) c.Ok = (bool)ok;
+                if (d.TryGetValue("ms", out ms) && ms != null) c.Ms = Convert.ToInt64(ms);
+                c.Error = Text(d, "error");
+            }
+        }
+
+        static string Text(Dictionary<string, object> d, string key)
+        {
+            object v;
+            return d.TryGetValue(key, out v) && v != null ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : "";
+        }
+
+        // The process that ran the command still exists, and is not a newer
+        // process that was given the same number.
+        static bool IsRunning(CommandEntry c)
+        {
+            if (c.Pid <= 0) return false;
+            try
+            {
+                using (Process p = Process.GetProcessById(c.Pid))
+                    return p.StartTime.ToUniversalTime() <= c.StartUtc.AddSeconds(5);
+            }
+            catch { return false; }
+        }
+    }
+
+    // "View command log": read-only. It never changes the record.
+    class CommandLogForm : Form
+    {
+        readonly string dir;
+        readonly TextBox search = new TextBox();
+        readonly ComboBox source = new ComboBox();
+        readonly CheckBox problems = new CheckBox();
+        readonly Button refresh = new Button();
+        readonly Button copy = new Button();
+        readonly ListView view = new ListView();
+        readonly TextBox detail = new TextBox();
+        readonly Label note = new Label();
+        List<CommandEntry> all = new List<CommandEntry>();
+        List<CommandEntry> shown = new List<CommandEntry>();
+        bool loading;
+
+        public CommandLogForm(string baseDir)
+        {
+            dir = baseDir;
+            Text = "MuseBridge - Command log";
+            Font = SystemFonts.MessageBoxFont;
+            ClientSize = new Size(1000, 640);
+            MinimumSize = new Size(640, 420);
+            StartPosition = FormStartPosition.CenterScreen;
+            KeyPreview = true;
+
+            FlowLayoutPanel bar = new FlowLayoutPanel();
+            bar.Dock = DockStyle.Top;
+            bar.AutoSize = true;
+            bar.WrapContents = true;
+            bar.Padding = new Padding(8, 8, 8, 4);
+            Label find = new Label();
+            find.Text = "&Search";
+            find.AutoSize = true;
+            find.Margin = new Padding(0, 6, 4, 0);
+            search.Width = 280;
+            search.TabIndex = 0;
+            search.AccessibleName = "Search";
+            source.DropDownStyle = ComboBoxStyle.DropDownList;
+            source.Items.AddRange(new object[] { "Everything", "Muse only", "Notebooks only" });
+            source.SelectedIndex = 0;
+            source.Width = 130;
+            source.Margin = new Padding(12, 3, 0, 0);
+            source.AccessibleName = "Show commands from";
+            problems.Text = "&Problems only";
+            problems.AutoSize = true;
+            problems.Margin = new Padding(12, 5, 0, 0);
+            refresh.Text = "&Refresh";
+            refresh.AutoSize = true;
+            refresh.Margin = new Padding(12, 1, 0, 0);
+            copy.Text = "&Copy command";
+            copy.AutoSize = true;
+            copy.Margin = new Padding(6, 1, 0, 0);
+            copy.Enabled = false;
+            bar.Controls.AddRange(new Control[] { find, search, source, problems, refresh, copy });
+
+            view.Dock = DockStyle.Fill;
+            view.View = View.Details;
+            view.FullRowSelect = true;
+            view.HideSelection = false;
+            view.MultiSelect = false;
+            view.VirtualMode = true;
+            view.AccessibleName = "Commands";
+            view.Columns.Add("Time", 140);
+            view.Columns.Add("From", 80);
+            view.Columns.Add("Type", 80);
+            view.Columns.Add("Result", 170);
+            view.Columns.Add("Took", 80);
+            view.Columns.Add("Command", 420);
+            view.RetrieveVirtualItem += delegate(object s, RetrieveVirtualItemEventArgs e) { e.Item = Row(shown[e.ItemIndex]); };
+            view.SelectedIndexChanged += delegate { ShowDetail(); };
+            view.Resize += delegate { FitLastColumn(); };
+
+            detail.Dock = DockStyle.Fill;
+            detail.Multiline = true;
+            detail.ReadOnly = true;
+            detail.ScrollBars = ScrollBars.Both;
+            detail.WordWrap = false;
+            detail.BackColor = SystemColors.Window;
+            detail.Font = new Font("Consolas", 10f);
+            detail.MaxLength = 0;
+            detail.AccessibleName = "Full command";
+
+            SplitContainer split = new SplitContainer();
+            split.Dock = DockStyle.Fill;
+            split.Orientation = Orientation.Horizontal;
+            split.Panel1.Controls.Add(view);
+            split.Panel2.Controls.Add(detail);
+
+            note.Dock = DockStyle.Bottom;
+            note.AutoSize = false;
+            note.Height = 26;
+            note.TextAlign = ContentAlignment.MiddleLeft;
+            note.Padding = new Padding(8, 0, 8, 0);
+            note.AutoEllipsis = true;
+
+            Controls.Add(split);
+            Controls.Add(bar);
+            Controls.Add(note);
+            Load += delegate { split.SplitterDistance = Math.Max(100, split.Height * 6 / 10); FitLastColumn(); Reload(); };
+
+            search.TextChanged += delegate { ApplyFilter(); };
+            source.SelectedIndexChanged += delegate { ApplyFilter(); };
+            problems.CheckedChanged += delegate { ApplyFilter(); };
+            refresh.Click += delegate { Reload(); };
+            copy.Click += delegate
+            {
+                CommandEntry c = Selected();
+                if (c == null || c.Code.Length == 0) return;
+                try { Clipboard.SetText(c.Code); note.Text = "Copied."; }
+                catch { note.Text = "Another program is using the clipboard. Try again."; }
+            };
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.F5) { Reload(); e.Handled = true; }
+                else if (e.KeyCode == Keys.Escape) { Close(); e.Handled = true; }
+            };
+        }
+
+        void FitLastColumn()
+        {
+            int used = 0;
+            for (int i = 0; i < view.Columns.Count - 1; i++) used += view.Columns[i].Width;
+            view.Columns[view.Columns.Count - 1].Width = Math.Max(200, view.ClientSize.Width - used);
+        }
+
+        static ListViewItem Row(CommandEntry c)
+        {
+            ListViewItem item = new ListViewItem(c.StartUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"));
+            item.SubItems.Add(c.Source);
+            item.SubItems.Add(c.Kind);
+            item.SubItems.Add(c.Result);
+            item.SubItems.Add(c.Took);
+            item.SubItems.Add(c.FirstLine);
+            if (IsProblem(c)) item.ForeColor = Color.Firebrick;
+            return item;
+        }
+
+        static bool IsProblem(CommandEntry c)
+        {
+            return c.Ended ? c.Ok != true : !c.StillRunning && !c.NotWatched;
+        }
+
+        CommandEntry Selected()
+        {
+            if (view.SelectedIndices.Count == 0) return null;
+            int i = view.SelectedIndices[0];
+            return i >= 0 && i < shown.Count ? shown[i] : null;
+        }
+
+        void Reload()
+        {
+            if (loading) return;
+            loading = true;
+            refresh.Enabled = false;
+            note.Text = "Loading...";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                List<CommandEntry> loaded = null;
+                string error = null;
+                try { loaded = CommandLog.Load(dir); }
+                catch (Exception ex) { error = ex.Message; }
+                try
+                {
+                    BeginInvoke(new Action(delegate
+                    {
+                        loading = false;
+                        refresh.Enabled = true;
+                        if (error != null)
+                        {
+                            note.Text = "The log could not be read. Muse's work is not affected. Choose Refresh to try again. (" + error + ")";
+                            return;
+                        }
+                        all = loaded;
+                        ApplyFilter();
+                    }));
+                }
+                catch (InvalidOperationException) { }   // the window was closed
+            });
+        }
+
+        void ApplyFilter()
+        {
+            string[] words = search.Text.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            CommandEntry keep = Selected();
+            List<CommandEntry> next = new List<CommandEntry>();
+            foreach (CommandEntry c in all)
+            {
+                if (source.SelectedIndex == 1 && c.Source != "Muse") continue;
+                if (source.SelectedIndex == 2 && c.Source == "Muse") continue;
+                if (problems.Checked && !IsProblem(c)) continue;
+                bool match = true;
+                foreach (string w in words)
+                {
+                    if (c.Code.IndexOf(w, StringComparison.CurrentCultureIgnoreCase) < 0 &&
+                        c.Result.IndexOf(w, StringComparison.CurrentCultureIgnoreCase) < 0) { match = false; break; }
+                }
+                if (match) next.Add(c);
+            }
+            view.SelectedIndices.Clear();
+            view.VirtualListSize = 0;
+            shown = next;
+            view.VirtualListSize = shown.Count;
+            int at = -1;
+            if (keep != null) at = shown.FindIndex(delegate(CommandEntry c) { return c.Id == keep.Id; });
+            if (at < 0 && shown.Count > 0) at = 0;
+            if (at >= 0) { view.SelectedIndices.Add(at); view.EnsureVisible(at); }
+            view.Invalidate();
+            ShowDetail();
+            note.Text = all.Count == 0
+                ? "No commands recorded yet. If Muse has already worked on this PC, ask Muse to run update-all to turn this on."
+                : shown.Count + " of " + all.Count + " commands. Output is not recorded. Passwords are hidden when recognised.";
+        }
+
+        void ShowDetail()
+        {
+            CommandEntry c = Selected();
+            copy.Enabled = c != null && c.Code.Length > 0;
+            if (c == null)
+            {
+                detail.Text = all.Count > 0 && shown.Count == 0 ? "Nothing matches. Clear the search or the filters." : "";
+                return;
+            }
+            string text = c.Code.Replace("\r\n", "\n").Replace("\n", "\r\n").Replace("\0", "");
+            if (c.Cut) text += "\r\n\r\n[The rest of this command was too long to record.]";
+            if (c.Silent) text = "[Sent as a background request.]\r\n\r\n" + text;
+            detail.Text = text;
+            detail.Select(0, 0);
+        }
+    }
+
     class TrayApp : ApplicationContext
     {
         const string LogFile = "tray.log";
@@ -2025,6 +2396,7 @@ namespace MuseBridgeTray
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Restart Jupyter", null, delegate { RestartJupyter(); });
             menu.Items.Add("Open JupyterLab", null, delegate { OpenBrowser(); });
+            menu.Items.Add("View command log", null, delegate { ShowCommandLog(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Restart Tailscale service", null, delegate { RestartTailscaleService(); });
             menu.Items.Add("Open admin console", null, delegate { OpenAdminConsole(); });
@@ -2489,6 +2861,30 @@ namespace MuseBridgeTray
                 }));
             });
             t.IsBackground = true; t.Start();
+        }
+
+        CommandLogForm commandLog;
+
+        void ShowCommandLog()
+        {
+            if (exiting) return;
+            try
+            {
+                if (commandLog == null || commandLog.IsDisposed)
+                {
+                    commandLog = new CommandLogForm(Core.BaseDir);
+                    commandLog.Icon = iconGreen;
+                    commandLog.Show();
+                }
+                if (commandLog.WindowState == FormWindowState.Minimized)
+                    commandLog.WindowState = FormWindowState.Normal;
+                commandLog.Activate();
+            }
+            catch (Exception ex)
+            {
+                Core.Log(LogFile, "Command log window failed: " + ex.Message);
+                ShowBalloon("MuseBridge", "The command log could not be opened. The bridge is not affected.", 5000);
+            }
         }
 
         void OpenBrowser()

@@ -16,6 +16,7 @@ Muse lives in the cloud and normally cannot touch your computer. MuseForWindows 
 - Run commands and scripts, including long jobs that keep going while you are away.
 - Work quietly in the background, with no windows popping up.
 - Keep working after a restart, even before you sign in to Windows.
+- Show you what it ran: every command is listed in a log on your PC.
 
 ![Architecture: Muse connects through Tailscale to JupyterLab on your Windows PC](docs/images/architecture.png)
 

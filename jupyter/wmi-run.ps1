@@ -146,6 +146,25 @@ function Write-StatusFile([System.Collections.IDictionary]$Status) {
     [System.IO.File]::WriteAllText($StatusFile, $json, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function Write-CommandLog([System.Collections.IDictionary]$Entry) {
+    # The record shown by "View command log" in Tray. Same format as
+    # muse_command_log.py. It must never stop the task, so faults are ignored.
+    try {
+        $dir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\MuseBridge\Tray'))
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
+        $line = [ordered]@{ v = 1; t = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+        foreach ($k in $Entry.Keys) { $line[$k] = $Entry[$k] }
+        # Characters outside ASCII become \u escapes, as in the Python writer.
+        $json = [regex]::Replace((ConvertTo-Json $line -Compress), '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+        foreach ($try in 1..10) {
+            try {
+                [System.IO.File]::AppendAllText((Join-Path $dir 'muse-commands.log'), $json + "`n", [System.Text.Encoding]::ASCII)
+                return
+            } catch [System.IO.IOException] { Start-Sleep -Milliseconds 20 }
+        }
+    } catch { }
+}
+
 function Get-MatchingProcess([int]$ProcessId, [string]$StartedAtUtc) {
     # Returns the process only if it is still the one we started: the PID
     # must exist AND its start time must match started_at_utc. A PID whose
@@ -174,6 +193,9 @@ function Get-MatchingProcess([int]$ProcessId, [string]$StartedAtUtc) {
     }
     return $candidate
 }
+
+$recordedCommand = Protect-CommandForStatus $Command
+$recordId = 'task-' + [guid]::NewGuid().ToString('N')
 
 if ($LogFile) {
     if ($LogFile -match '"') {
@@ -234,6 +256,11 @@ if ($Wait) {
     }
 }
 
+# After the handle is open: a very short task could end while this is written.
+$recordStart = [ordered]@{ ev = 'start'; id = $recordId; kind = 'task'; who = 'Muse'; pid = $processId; code = $recordedCommand }
+if (-not $Wait) { $recordStart['nowait'] = $true }
+Write-CommandLog $recordStart
+
 $status = [ordered]@{
     pid               = $processId
     command           = (Protect-CommandForStatus $Command)
@@ -259,6 +286,7 @@ if ($null -eq $proc) {
     $status['finished_at_utc'] = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     $status['exit_code'] = $null
     Write-StatusFile $status
+    Write-CommandLog ([ordered]@{ ev = 'end'; id = $recordId; ok = $null; error = 'result unknown' })
     throw $status['error']
 }
 
@@ -300,6 +328,8 @@ if ($null -ne $waitError) {
     throw (Get-Explanation 'Watching the task failed.' 'The task may still be running.' 'Check the process and the log file. Do not start it again yet.' "PID ${processId}: $waitError")
 }
 
+$taskMs = [long]([DateTime]::UtcNow - [DateTimeOffset]::Parse($startedAt).UtcDateTime).TotalMilliseconds
+Write-CommandLog ([ordered]@{ ev = 'end'; id = $recordId; ok = ($exitCode -eq 0); ms = [Math]::Max(0, $taskMs); error = $(if ($exitCode -ne 0) { "exit code $exitCode" } else { $null }) })
 $status['status'] = 'finished'
 $status['finished_at_utc'] = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $status['exit_code'] = $exitCode

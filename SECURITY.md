@@ -22,6 +22,7 @@ Keep only placeholders in the repo: `<tailscale-ip>`, `<github-username>`, and `
 
 - Do not upload files containing API keys.
 - Enable GitHub two-factor authentication (2FA).
+- The command log on your PC (`muse-commands.log`) hides passwords only when it recognises them. Look through it before sharing it with anyone.
 - Never paste your Jupyter password into chat or anywhere public.
 
 ## Reporting a security vulnerability

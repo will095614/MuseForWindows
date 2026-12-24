@@ -22,6 +22,7 @@ Status: Jupyter running, Tailscale connected
 -----------------
 Restart Jupyter
 Open JupyterLab
+View command log
 -----------------
 Restart Tailscale service
 Open admin console
@@ -31,8 +32,20 @@ Exit (stop Jupyter & Tailscale)
 
 - **Restart Jupyter** clears the failure count and starts Jupyter again on the current address. Every kernel is lost, including any running work.
 - **Open JupyterLab** opens it in the user's browser. Double-clicking the icon does the same.
+- **View command log** opens the [command log](#command-log).
 - **Restart Tailscale service** needs administrator rights. In sandbox mode Tray does not have them, so the user does this from an administrator PowerShell. Never start Tray as administrator to get around it. If the address changed, Tray restarts Jupyter on the new one.
 - **Open admin console** opens the Tailscale machines page.
+
+## Command log
+
+A window that lists every command run on this PC through Jupyter, newest first: when, who sent it (Muse or a Notebook), whether it worked, and how long it took. The user can search, show only problems, and click one to read all of it. It opens only when the user chooses it, and it cannot change anything.
+
+- **Recorded:** commands in kernels, including failed ones, background requests, and work done before sign-in, plus long tasks started with `wmi-run.ps1`. `No end recorded` means the kernel stopped part-way.
+- **Not recorded:** output, and files read or written directly through Jupyter's file API.
+- **Secrets:** values that look like passwords or keys are replaced with `***`. This cannot catch every secret, so never put one in a command.
+- **Not proof:** Muse can write to this file, so it is for looking things up. It is not protected against tampering.
+- **Where:** `muse-commands.log` in the Tray folder. At 5 MB it becomes `muse-commands.log.1`, which replaces the older one. It never leaves the PC.
+- **On or off:** with the Python in `jupyter-env`, run `jupyter\muse_command_log.py` with `--status`, `--install`, or `--remove`. It applies to new kernels.
 
 ## Exit
 
