@@ -110,8 +110,14 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Get-Explanation([string]$What, [string]$Means, [string]$Next, [string]$Detail) {
+    # Same shape as explain() in driver.py.
+    return "$What`n  What it means: $Means`n  Next step: $Next`n  Detail: $Detail"
+}
+$NotStarted = 'The task was not started.'
+
 if (-not (Test-Path -Path $WorkingDirectory -PathType Container)) {
-    throw "WorkingDirectory does not exist: $WorkingDirectory"
+    throw (Get-Explanation 'The folder the task should run in does not exist.' $NotStarted 'Create the folder or correct -WorkingDirectory.' $WorkingDirectory)
 }
 
 if (-not [System.IO.Path]::IsPathRooted($StatusFile)) {
@@ -171,7 +177,7 @@ function Get-MatchingProcess([int]$ProcessId, [string]$StartedAtUtc) {
 
 if ($LogFile) {
     if ($LogFile -match '"') {
-        throw "LogFile path must not contain double-quote characters: $LogFile"
+        throw (Get-Explanation 'The log file path has a quote mark in it.' $NotStarted 'Pass -LogFile without quote marks inside the path.' $LogFile)
     }
     if (-not [System.IO.Path]::IsPathRooted($LogFile)) {
         $LogFile = [System.IO.Path]::GetFullPath((Join-Path $WorkingDirectory $LogFile))
@@ -190,7 +196,7 @@ foreach ($p in @($StatusFile, $LogFile)) {
     if ($p) {
         $parent = Split-Path -Parent $p
         if ($parent -and -not (Test-Path -LiteralPath $parent)) {
-            throw "Parent directory does not exist: $parent (for $p). Create it before launching; the child must never start without a writable status/log path."
+            throw (Get-Explanation 'The folder for the status or log file does not exist.' $NotStarted 'Create the folder first, then start the task again.' $p)
         }
     }
 }
@@ -208,7 +214,8 @@ $createArgs = @{
 $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments $createArgs
 
 if ($result.ReturnValue -ne 0) {
-    throw "Win32_Process Create failed with return value $($result.ReturnValue) (2=Access denied, 3=Insufficient privilege, 8=Unknown failure, 9=Path not found, 21=Invalid parameter)."
+    $reason = @{ 2 = 'access denied'; 3 = 'not enough rights'; 8 = 'unknown failure'; 9 = 'program not found'; 21 = 'invalid command' }[[int]$result.ReturnValue]
+    throw (Get-Explanation 'Windows could not start the task.' $NotStarted 'Check that the program in -Command exists and use its full path.' "Win32_Process Create returned $($result.ReturnValue) $reason")
 }
 
 $processId = $result.ProcessId
@@ -248,7 +255,7 @@ if ($null -eq $proc) {
     # code is unknowable. Never report this as finished/exit 0: a fast
     # failure (bad command/path) looks exactly like a fast success here.
     $status['status'] = 'error'
-    $status['error'] = "PID $processId exited before its handle could be opened; exit code unknown - check the log file."
+    $status['error'] = Get-Explanation 'The task ended before it could be watched.' 'It may have worked or failed; there is no exit code.' 'Read the log file and check the result before running it again.' "PID $processId"
     $status['finished_at_utc'] = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     $status['exit_code'] = $null
     Write-StatusFile $status
@@ -290,7 +297,7 @@ if ($null -ne $waitError) {
     $status['finished_at_utc'] = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
     $status['exit_code'] = $null
     Write-StatusFile $status
-    throw "Wait failed for PID ${processId}: $waitError"
+    throw (Get-Explanation 'Watching the task failed.' 'The task may still be running.' 'Check the process and the log file. Do not start it again yet.' "PID ${processId}: $waitError")
 }
 
 $status['status'] = 'finished'

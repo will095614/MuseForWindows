@@ -22,18 +22,25 @@ Behaviour kept from the original driver:
 - When this machine reaches the PC through a proxy, the proxy is used
   exactly as configured -- except for the known runtime proxy host,
   whose port is rewritten to the local proxy port (see ``_proxy_url``).
-- Login failures say whether the server could not be reached at all
-  or rejected the password, and name the password file as a suspect
-  when authentication fails.
+- Every error says what happened, what it means, and what to do next
+  (see ``explain``); the technical detail comes last.
+
+Also here, because every helper imports this file:
+- ``--import-pairing`` takes the single file made by scripts/pair.ps1,
+  tests it, and writes config.json and the password file from it.
+- A record of the kernels Muse created (one small file each), so that
+  cleanup-kernels.py can remove those and never anyone else's.
 
 Requires only the standard library.
 """
+import argparse
 import http.cookiejar
 import ipaddress
 import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -50,6 +57,21 @@ _DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _config_cache = None
 _base_cache = None
 
+_NO_CONNECTION = "Muse cannot work on this PC yet. Nothing was run or changed."
+
+
+def explain(what, means, next_step, detail=None):
+    """One error text for people: what happened, what it means, what next."""
+    text = "%s\n  What it means: %s\n  Next step: %s" % (what, means, next_step)
+    if detail:
+        text += "\n  Detail: %s" % detail
+    return text
+
+
+def _config_error(path, what, next_step, detail=None):
+    return explain(what, "Muse has no valid connection settings, so it did not try to connect.",
+                   next_step, ("%s (%s)" % (detail, path)) if detail else path)
+
 
 def validate_host(host, source=None):
     """Validate that host is a bare Tailscale IPv4 address in 100.64.0.0/10
@@ -59,24 +81,26 @@ def validate_host(host, source=None):
     placeholder) and rejects anything outside the Tailscale allowlist
     before any network connection or login POST can occur.
     """
-    prefix = "config %s: " % source if source else ""
+    where = " (%s)" % source if source else ""
     host = str(host or "").strip()
-    if "://" in host or "/" in host or ":" in host:
-        raise ValueError(
-            "%s'host' must be a bare IP/hostname, no scheme, "
-            "port, or path: %r" % (prefix, host)
-        )
+
+    def refuse(what, detail):
+        return ValueError(explain(
+            what,
+            "Nothing was sent. The password may only travel inside Tailscale.",
+            "Set 'host' to the PC's Tailscale address (run `tailscale ip -4` on the PC; "
+            "it starts with 100.) or its full *.ts.net name.",
+            detail + where))
+
     if not host or host.startswith("<"):
-        raise ValueError(
-            "%s'host' is still a placeholder; "
-            "set it to your own Tailscale host." % prefix
-        )
+        raise refuse("The PC's address has not been filled in yet.",
+                     "'host' is empty or still a placeholder")
+    if "://" in host or "/" in host or ":" in host:
+        raise refuse("The PC's address has extra parts in it.",
+                     "'host' must have no http://, port, or path: %r" % host)
     if any(ch.isspace() for ch in host) or any(ch in host for ch in "@?#\\"):
-        raise ValueError(
-            "%s'host' contains invalid characters; expected a Tailscale "
-            "IPv4 address (100.64.0.0/10) or *.ts.net DNS name: %r"
-            % (prefix, host)
-        )
+        raise refuse("The PC's address contains characters that do not belong there.",
+                     "'host' is %r" % host)
     try:
         ip = ipaddress.IPv4Address(host)
     except ValueError:
@@ -84,17 +108,10 @@ def validate_host(host, source=None):
     if ip is not None:
         if ip in _TAILSCALE_IPV4_NET:
             return str(ip)
-        raise ValueError(
-            "%s'host' %r is outside the Tailscale IPv4 range 100.64.0.0/10; "
-            "refusing to connect or send login data outside the Tailscale tunnel."
-            % (prefix, host)
-        )
-    if host.startswith(".") or host.endswith("..") or ".." in host:
-        raise ValueError(
-            "%s'host' %r is not a valid Tailscale DNS name; expected a "
-            "Tailscale IPv4 address in 100.64.0.0/10 or a *.ts.net FQDN."
-            % (prefix, host)
-        )
+        raise refuse("The PC's address is not a Tailscale address.",
+                     "'host' %r is outside 100.64.0.0/10" % host)
+    if host.startswith(".") or ".." in host:
+        raise refuse("The PC's address is not a valid name.", "'host' is %r" % host)
     candidate = host[:-1] if host.endswith(".") else host
     lower = candidate.lower()
     if (
@@ -105,12 +122,8 @@ def validate_host(host, source=None):
         labels = lower.split(".")
         if len(labels) >= 3 and all(_DNS_LABEL_RE.match(lb) for lb in labels):
             return candidate
-    raise ValueError(
-        "%s'host' %r is not an approved Tailscale host; expected a "
-        "Tailscale IPv4 address in 100.64.0.0/10 or a Tailscale MagicDNS "
-        "name (*.ts.net). Refusing to connect or send login data."
-        % (prefix, host)
-    )
+    raise refuse("The PC's address is not a Tailscale address.",
+                 "'host' %r is neither in 100.64.0.0/10 nor a *.ts.net name" % host)
 
 
 def _validate_base_url(base):
@@ -131,64 +144,68 @@ def load_config(path=None):
     or still holds placeholder values."""
     path = path or os.environ.get(_CONFIG_ENV_VAR) or _DEFAULT_CONFIG_PATH
     if not os.path.exists(path):
-        raise FileNotFoundError(
-            "Jupyter config not found: %s\n"
-            "Copy jupyter/config.example.json to jupyter/config.json "
-            "and fill in your own host and password-file path." % path
-        )
+        raise FileNotFoundError(_config_error(
+            path, "Muse is not paired with this PC yet.",
+            "Run scripts/pair.ps1 on the PC and import the file it makes "
+            "(python jupyter/driver.py --import-pairing <file>).",
+            "config.json not found"))
     try:
         with open(path, "r", encoding="utf-8-sig") as f:
             cfg = json.load(f)
     except json.JSONDecodeError as e:
-        raise ValueError("config %s: invalid JSON (%s)" % (path, e))
+        raise ValueError(_config_error(
+            path, "The connection settings file is damaged.",
+            "Pair again with scripts/pair.ps1, which writes the file for you.",
+            "invalid JSON: %s" % e))
     if not isinstance(cfg, dict):
-        raise ValueError("config %s: top level must be a JSON object." % path)
+        raise ValueError(_config_error(
+            path, "The connection settings file is damaged.",
+            "Pair again with scripts/pair.ps1, which writes the file for you.",
+            "top level must be a JSON object"))
     host = validate_host(cfg.get("host", ""), source=path)
+
     ports = cfg.get("ports") or [8888]
-    if not isinstance(ports, list) or not ports:
-        raise ValueError("config %s: 'ports' must be a non-empty list." % path)
+    port_ints = []
+    if isinstance(ports, list) and not any(isinstance(p, bool) for p in ports):
+        try:
+            port_ints = [int(p) for p in ports]
+        except (TypeError, ValueError):
+            port_ints = []
+    if not port_ints or any(p < 1 or p > 65535 for p in port_ints):
+        raise ValueError(_config_error(
+            path, "The port in the connection settings is not valid.",
+            "Set 'ports' to [8888], unless Tray's Port setting was changed.",
+            "'ports' must be a list of numbers from 1 to 65535: %r" % (ports,)))
+
     pw_file = os.path.expandvars(
         os.path.expanduser(str(cfg.get("password_file", "")).strip())
     )
-    if not pw_file or pw_file.startswith("<"):
-        raise ValueError(
-            "config %s: 'password_file' is still a placeholder; "
-            "set it to the file holding your Jupyter password." % path
-        )
-    if not os.path.isabs(pw_file):
+    if pw_file and not pw_file.startswith("<") and not os.path.isabs(pw_file):
         # Relative paths are resolved against the config file's own
         # directory, not the current working directory.
         pw_file = os.path.normpath(
             os.path.join(os.path.dirname(os.path.abspath(path)), pw_file)
         )
-    if not os.path.exists(pw_file):
-        raise FileNotFoundError(
-            "config %s: password_file not found: %s; "
-            "set it to the file holding your Jupyter password." % (path, pw_file)
-        )
+    problem = None
+    if not pw_file or pw_file.startswith("<"):
+        problem = "'password_file' is empty or still a placeholder"
+    elif os.path.isdir(pw_file):
+        problem = "password_file is a folder: %s" % pw_file
+    elif not os.path.exists(pw_file):
+        problem = "password_file not found: %s" % pw_file
+    else:
+        try:
+            with open(pw_file, "r", encoding="utf-8-sig") as f:
+                if not f.read().strip():
+                    problem = "password_file is empty: %s" % pw_file
+        except (OSError, UnicodeDecodeError) as e:
+            problem = "could not read password_file %s (%s)" % (pw_file, e)
+    if problem:
+        raise (FileNotFoundError if "not found" in problem else ValueError)(_config_error(
+            path, "The password file is missing or cannot be used.",
+            "Pair again with scripts/pair.ps1, or put the Jupyter password, "
+            "and nothing else, on one line in that file.", problem))
     cfg["_resolved_host"] = host
-    if any(isinstance(p, bool) for p in ports):
-        raise ValueError("config %s: 'ports' must be integers, not booleans." % path)
-    try:
-        port_ints = [int(p) for p in ports]
-    except (TypeError, ValueError):
-        raise ValueError("config %s: 'ports' must be integers." % path)
-    if any(p < 1 or p > 65535 for p in port_ints):
-        raise ValueError("config %s: 'ports' must be within 1-65535." % path)
-    if os.path.isdir(pw_file):
-        raise ValueError(
-            "config %s: password_file %s is a directory; "
-            "it must be a file containing only the Jupyter password." % (path, pw_file))
-    try:
-        with open(pw_file, "r", encoding="utf-8-sig") as f:
-            pw_text = f.read().strip()
-    except OSError as e:
-        raise ValueError(
-            "config %s: could not read password_file %s (%s)." % (path, pw_file, e))
-    if not pw_text:
-        raise ValueError(
-            "config %s: password_file %s is empty or whitespace-only; "
-            "it must contain only the Jupyter password." % (path, pw_file))
     cfg["_resolved_ports"] = port_ints
     cfg["_resolved_password_file"] = pw_file
     return cfg
@@ -277,10 +294,12 @@ class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         resolved = urllib.parse.urljoin(req.full_url, newurl)
         if self._endpoint(req.full_url) != self._endpoint(resolved):
-            raise RuntimeError(
-                "refusing cross-host redirect from %s to %s"
-                % (req.full_url, resolved)
-            )
+            raise RuntimeError(explain(
+                "The server tried to send Muse to a different address.",
+                "Muse stopped before sending anything there.",
+                "Check what is running on the Jupyter port on the PC. It may not be "
+                "the Jupyter this project started.",
+                "redirect from %s to %s refused" % (req.full_url, resolved)))
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -366,17 +385,13 @@ def resolve_base(config=None):
                 return "http://%s:%d" % (host, port)
         if attempt < _PROBE_ATTEMPTS:
             time.sleep(_PROBE_RETRY_DELAY_SECONDS)
-    raise NoJupyterError(
-        "no Jupyter listening on any configured port: tried %s on "
-        "port(s) %s (%d attempts over ~%d seconds); check that Jupyter "
-        "is running on the PC and that the Tailscale connection is up."
-        % (
-            host,
-            ", ".join(str(p) for p in ports),
-            _PROBE_ATTEMPTS,
-            _PROBE_ATTEMPTS * _PROBE_RETRY_DELAY_SECONDS,
-        )
-    )
+    raise NoJupyterError(explain(
+        "Jupyter on the PC did not answer.", _NO_CONNECTION,
+        "Check that the PC is on and awake, Tailscale says Connected, and the "
+        "Tray icon is green. If the icon is missing, double-click RunLocalMuse.bat.",
+        "tried %s on port(s) %s, %d times over about %d seconds" % (
+            host, ", ".join(str(p) for p in ports), _PROBE_ATTEMPTS,
+            _PROBE_ATTEMPTS * _PROBE_RETRY_DELAY_SECONDS)))
 
 
 def get_base():
@@ -396,26 +411,30 @@ def login(opener, cj, config=None, base=None):
     """
     config = config or get_config()
     base = _validate_base_url(base or get_base())
-    pw_file = config["_resolved_password_file"]
+    pw_file = config.get("_password_label") or config["_resolved_password_file"]
+    unreachable = (
+        "Check that the PC is awake, Tailscale says Connected, and the Tray icon is green.")
+    wrong_server = (
+        "Choose Restart Jupyter in the Tray menu. If it happens again, check which "
+        "program is using the port on the PC.")
     try:
         req = urllib.request.Request(base + "/login")
         with opener.open(req, timeout=30) as r:
             r.read()
     except urllib.error.HTTPError as e:
-        raise RuntimeError(
-            "cannot log in to Jupyter at %s: the server answered HTTP %d "
-            "on the login page; check the server, not the network."
-            % (base, e.code)
-        )
+        raise RuntimeError(explain(
+            "The PC answered, but the sign-in page did not open.", _NO_CONNECTION,
+            wrong_server, "HTTP %d from %s/login" % (e.code, base)))
     except urllib.error.URLError as e:
-        raise RuntimeError(
-            "cannot reach Jupyter at %s: %s; check that Jupyter is "
-            "running on the PC and that the Tailscale connection is up."
-            % (base, e.reason)
-        )
+        raise RuntimeError(explain(
+            "The connection to the PC failed.", _NO_CONNECTION, unreachable,
+            "%s: %s" % (base, e.reason)))
     xsrf = _xsrf(cj)
     if not xsrf:
-        raise RuntimeError("no _xsrf cookie from login page")
+        raise RuntimeError(explain(
+            "Something answered, but it does not look like Jupyter's sign-in page.",
+            "Muse did not send the password.", wrong_server,
+            "no _xsrf cookie from %s/login" % base))
     data = urllib.parse.urlencode(
         {"password": _read_password(config), "_xsrf": xsrf}
     ).encode()
@@ -426,22 +445,23 @@ def login(opener, cj, config=None, base=None):
             r.read()
             return r.geturl()
     except urllib.error.HTTPError as e:
-        if e.code == 403:
-            raise RuntimeError(
-                "login failed: Jupyter rejected the password (HTTP 403) "
-                "at %s; suspect the password file: %s -- check it holds "
-                "the password Jupyter was started with." % (base, pw_file)
-            )
-        raise RuntimeError(
-            "login failed: Jupyter answered HTTP %d to the login request "
-            "at %s." % (e.code, base)
-        )
+        if e.code in (401, 403):
+            raise RuntimeError(_password_rejected(pw_file, "HTTP %d" % e.code))
+        raise RuntimeError(explain(
+            "Jupyter had a problem while signing in.", _NO_CONNECTION,
+            wrong_server, "HTTP %d from %s/login" % (e.code, base)))
     except urllib.error.URLError as e:
-        raise RuntimeError(
-            "cannot reach Jupyter at %s during login: %s; check that "
-            "Jupyter is running on the PC and that the Tailscale "
-            "connection is up." % (base, e.reason)
-        )
+        raise RuntimeError(explain(
+            "The connection dropped while signing in.", _NO_CONNECTION, unreachable,
+            "%s: %s" % (base, e.reason)))
+
+
+def _password_rejected(pw_file, detail):
+    return explain(
+        "Jupyter is running, but it did not accept the password.", _NO_CONNECTION,
+        "If the password was changed recently, choose Restart Jupyter in the Tray menu, "
+        "then pair again with scripts/pair.ps1.",
+        "%s; password file %s" % (detail, pw_file))
 
 
 def login_session(config=None):
@@ -455,12 +475,9 @@ def login_session(config=None):
     base = resolve_base(config)
     final_url = login(opener, cj, config=config, base=base)
     if "/login" in final_url:
-        raise RuntimeError(
-            "login failed: still at login page after submitting the "
-            "password; the server did not accept it. Suspect the "
-            "password file: %s -- check it holds the password Jupyter "
-            "was started with." % config["_resolved_password_file"]
-        )
+        raise RuntimeError(_password_rejected(
+            config.get("_password_label") or config["_resolved_password_file"],
+            "still at the sign-in page"))
     return opener, cj, base
 
 
@@ -512,25 +529,199 @@ def list_kernels(opener, cj, base=None):
     """Return the list of kernels currently on the server."""
     result = api_get(opener, cj, "/api/kernels", base=base)
     if not isinstance(result, list):
-        raise RuntimeError(
-            "unexpected /api/kernels response (not a list); "
-            "refusing to report zero kernels")
+        raise RuntimeError(explain(
+            "Jupyter's list of kernels could not be read.",
+            "Muse does not know which kernels exist, so it will not delete any.",
+            "Try again. If it keeps happening, choose Restart Jupyter in the Tray menu.",
+            "/api/kernels did not return a list"))
     return result
 
 
-def main():
+# ---------- Kernels Muse created ----------
+# One small file per kernel, next to this script. Separate files mean two
+# Muse sessions never overwrite each other's record. Losing a record is
+# safe: that kernel is then treated as someone else's and left alone.
+
+_KERNEL_RECORD_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), ".muse-kernels")
+_KERNEL_ID_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{0,63}$")
+
+
+def record_kernel(kernel_id, base):
+    """Remember that Muse created this kernel. Never raises."""
+    if not _KERNEL_ID_RE.match(str(kernel_id or "")):
+        return
     try:
-        opener, cj, base = login_session()
-    except (FileNotFoundError, ValueError, RuntimeError) as e:
+        os.makedirs(_KERNEL_RECORD_DIR, exist_ok=True)
+        with open(os.path.join(_KERNEL_RECORD_DIR, kernel_id + ".json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"base": base, "created": time.time()}, f)
+    except OSError as e:
+        print("warning: could not record kernel %s (%s); if it is left behind, "
+              "cleanup will not recognise it as Muse's." % (kernel_id, e),
+              file=sys.stderr)
+
+
+def forget_kernel(kernel_id):
+    """Drop the record of a kernel that no longer exists. Never raises."""
+    if not _KERNEL_ID_RE.match(str(kernel_id or "")):
+        return
+    try:
+        os.remove(os.path.join(_KERNEL_RECORD_DIR, kernel_id + ".json"))
+    except OSError:
+        pass
+
+
+def recorded_kernels(base):
+    """IDs of the kernels Muse created on this server."""
+    found = set()
+    try:
+        names = os.listdir(_KERNEL_RECORD_DIR)
+    except OSError:
+        return found
+    for name in names:
+        kid, ext = os.path.splitext(name)
+        if ext != ".json" or not _KERNEL_ID_RE.match(kid):
+            continue
+        try:
+            with open(os.path.join(_KERNEL_RECORD_DIR, name), encoding="utf-8") as f:
+                if json.load(f).get("base") == base:
+                    found.add(kid)
+        except (OSError, ValueError, AttributeError):
+            continue
+    return found
+
+
+# ---------- Pairing ----------
+
+PAIRING_FORMAT = "muse-pairing-1"
+_PAIRING_MAX_BYTES = 64 * 1024
+
+
+def _write_private(path, text):
+    """Replace a file in one step, readable only by this account."""
+    folder = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".pairing-password-", dir=folder)  # mode 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _read_pairing(path):
+    again = "Run scripts/pair.ps1 on the PC again and upload the new file."
+    unchanged = "Nothing was changed."
+    try:
+        if os.path.getsize(path) > _PAIRING_MAX_BYTES:
+            raise ValueError("file is too large")
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or data.get("format") != PAIRING_FORMAT:
+            raise ValueError("format is not %s" % PAIRING_FORMAT)
+        password = data.get("password")
+        if (not isinstance(password, str) or not password
+                or password != password.strip() or "\n" in password or "\r" in password):
+            raise ValueError("no usable password in the file")
+        ports = data.get("ports")
+        if (not isinstance(ports, list) or not ports or any(
+                isinstance(p, bool) or not isinstance(p, int) or not 1 <= p <= 65535
+                for p in ports)):
+            raise ValueError("no usable port in the file")
+    except OSError as e:
+        raise ValueError(explain("The pairing file could not be opened.", unchanged,
+                                 "Check the path, or upload the file again.", str(e)))
+    except ValueError as e:
+        # JSON errors can quote the content, which holds the password.
+        detail = "not valid JSON" if isinstance(e, json.JSONDecodeError) else str(e)
+        raise ValueError(explain("This is not a usable pairing file.", unchanged,
+                                 again, detail))
+    return validate_host(data.get("host", ""), source=path), ports, password
+
+
+def import_pairing(pairing_path, config_path=None, replace=False):
+    """Test the pairing file, and only then save it. Returns the base URL.
+
+    The old settings stay in place unless the new ones really work.
+    """
+    host, ports, password = _read_pairing(pairing_path)
+    config_path = os.path.abspath(
+        config_path or os.environ.get(_CONFIG_ENV_VAR) or _DEFAULT_CONFIG_PATH)
+    folder = os.path.dirname(config_path)
+    pw_path = os.path.join(folder, "jupyter-password.txt")
+
+    config = {}
+    if os.path.exists(config_path):
+        try:
+            with open(config_path, "r", encoding="utf-8-sig") as f:
+                config = json.load(f)
+        except (OSError, ValueError):
+            config = {}
+        if not isinstance(config, dict):
+            config = {}
+        old = str(config.get("host") or "").strip()
+        if old and not old.startswith("<") and old != host and not replace:
+            raise ValueError(explain(
+                "Muse is already paired with a different address.",
+                "Nothing was changed, so the existing pairing still works.",
+                "If this is the same PC with a new address, add --replace. If it is another "
+                "PC, add --config <another folder>/config.json to keep both.",
+                "paired with %s, file is for %s" % (old, host)))
+
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp_pw = tempfile.mkstemp(prefix=".pairing-password-", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(password)
+        base = login_session({
+            "_resolved_host": host, "_resolved_ports": ports,
+            "_resolved_password_file": tmp_pw,
+            "_password_label": "inside the pairing file"})[2]
+    finally:
+        os.remove(tmp_pw)
+
+    config.update({"host": host, "ports": ports, "password_file": pw_path})
+    _write_private(pw_path, password)
+    _write_private(config_path, json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+    try:
+        os.remove(pairing_path)
+    except OSError as e:
+        print("warning: the pairing file still exists and holds the password. "
+              "Delete it: %s (%s)" % (pairing_path, e), file=sys.stderr)
+    return base
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Test the connection to the PC, or pair with it.")
+    parser.add_argument("--config", default=None,
+                        help="Path to config.json (default: next to this script).")
+    parser.add_argument("--import-pairing", metavar="FILE", default=None,
+                        help="Pair using the file made by scripts/pair.ps1 on the PC. "
+                             "The file is deleted after it works.")
+    parser.add_argument("--replace", action="store_true",
+                        help="With --import-pairing: replace a pairing for another address.")
+    args = parser.parse_args()
+    try:
+        if args.import_pairing:
+            import_pairing(args.import_pairing, args.config, args.replace)
+            print("Paired. The settings and password are saved, and the pairing file was deleted.")
+        opener, cj, base = login_session(load_config(args.config))
+        print("login ok, base:", base)
+        status = api_get(opener, cj, "/api/status", base=base)
+        print("api/status:", json.dumps(status))
+        contents = api_get(opener, cj, "/api/contents/", base=base)
+        names = [c["name"] for c in contents.get("content", [])]
+        print("root contents:", json.dumps(names, ensure_ascii=False))
+        print("kernels:", len(list_kernels(opener, cj, base=base)))
+    except (OSError, ValueError, RuntimeError) as e:
         print("ERROR:", e)
         sys.exit(1)
-    print("login ok, base:", base)
-    status = api_get(opener, cj, "/api/status", base=base)
-    print("api/status:", json.dumps(status))
-    contents = api_get(opener, cj, "/api/contents/", base=base)
-    names = [c["name"] for c in contents.get("content", [])]
-    print("root contents:", json.dumps(names, ensure_ascii=False))
-    print("kernels:", len(list_kernels(opener, cj, base=base)))
 
 
 if __name__ == "__main__":

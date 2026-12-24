@@ -1,144 +1,158 @@
 #!/usr/bin/env python3
-"""Fallback sweep: delete idle Jupyter kernels via the Jupyter API.
+"""Delete idle kernels that Muse created and left behind. Nobody else's.
 
-Normal code should not need this: JupyterKernel.close() auto-deletes
-its own kernel. Use this only for kernels leaked by crashes or older
-code that never closed.
+Normal code does not need this: JupyterKernel.close() deletes its own
+kernel. A crash can skip that. kernel.py keeps a record of every kernel it
+creates (see "Kernels Muse created" in driver.py), and this script deletes
+only kernels in that record. Anything else may be the user's open Notebook
+or another program's work, so it is listed and left alone.
 
-Why this exists: every ``JupyterKernel()`` creates a new server kernel and
-never reuses one. Normal code auto-deletes via ``JupyterKernel.close()``;
-run this script only as a fallback when leaked kernels accumulate (too
-many kernels make kernel creation start failing).
-
-!!! READ THIS BEFORE RUNNING !!!
-Deleting a kernel kills its whole detached process tree. Any long-running
-task started from inside a kernel dies with the kernel. Long tasks must
-be launched via ``wmi-run.ps1`` (WMI ``Win32_Process Create`` + status
-file), which survives kernel cleanup. This script therefore refuses to
-delete anything unless you confirm long tasks are WMI-launched:
-
+    python cleanup-kernels.py --dry-run
     python cleanup-kernels.py --i-confirm-long-tasks-are-wmi
 
-Use ``--dry-run`` to preview without deleting (no confirmation needed).
+Deleting a kernel kills everything started inside it, so the second form
+needs the flag: it confirms that long tasks were started with wmi-run.ps1.
 
-Keeps the ``--keep`` most recently active kernels (default 3) and deletes
-the rest, oldest first. Only the standard library is used.
+A kernel that is busy, just starting, or has a connection is always kept.
+``--also ID`` deletes one kernel that is not in the record. Use it only for
+an ID the user has looked at and agreed to. Standard library only.
 """
 import argparse
+import datetime
 import os
 import sys
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import driver
 
 
-def _last_activity(kernel):
-    return kernel.get("last_activity") or ""
+_STARTING_MINUTES = 10
+
+
+def _in_use(kernel, now=None):
+    # A connected kernel may be an open Notebook or another Muse session.
+    if kernel.get("execution_state") == "busy" or (kernel.get("connections") or 0) > 0:
+        return True
+    if kernel.get("execution_state") != "starting":
+        return False
+    # Really starting only for a while. A kernel nobody ever connected to
+    # says "starting" forever, and that is what a crash leaves behind.
+    try:
+        last = datetime.datetime.fromisoformat(
+            str(kernel.get("last_activity")).replace("Z", "+00:00"))
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        return now - last < datetime.timedelta(minutes=_STARTING_MINUTES)
+    except (TypeError, ValueError):
+        return True
+
+
+def plan(kernels, mine, also=()):
+    """Split into (delete, own kernels in use, not Muse's)."""
+    delete, in_use, others = [], [], []
+    for k in kernels:
+        kid = k.get("id")
+        if not kid or (kid not in mine and kid not in also):
+            others.append(k)
+        elif _in_use(k):
+            in_use.append(k)
+        else:
+            delete.append(k)
+    return delete, in_use, others
+
+
+def _show(label, kernels):
+    for k in kernels:
+        print("  %-10s %s  state=%s  last_activity=%s" % (
+            label, k.get("id"), k.get("execution_state") or "unknown",
+            k.get("last_activity") or "unknown"))
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Delete idle Jupyter kernels, keeping the most recent few."
-    )
-    parser.add_argument(
-        "--keep", type=int, default=3,
-        help="How many of the most recently active kernels to keep (default: 3).",
-    )
-    parser.add_argument(
-        "--dry-run", action="store_true",
-        help="List what would be deleted without deleting anything.",
-    )
-    parser.add_argument(
-        "--i-confirm-long-tasks-are-wmi", action="store_true",
-        help="Required unless --dry-run: confirms every long-running task "
-             "is launched via wmi-run.ps1, so deleting kernels cannot kill it.",
-    )
-    parser.add_argument(
-        "--config", default=None,
-        help="Path to config.json (default: config.json next to driver.py).",
-    )
+        description="Delete idle kernels that Muse created and left behind.")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Show what would be deleted. Deletes nothing.")
+    parser.add_argument("--i-confirm-long-tasks-are-wmi", action="store_true",
+                        help="Required to delete: long tasks were started with "
+                             "wmi-run.ps1, so deleting kernels cannot kill them.")
+    parser.add_argument("--also", metavar="ID", action="append", default=[],
+                        help="Also delete this kernel, which is not in Muse's record. "
+                             "Only for an ID the user agreed to. Repeat for more.")
+    parser.add_argument("--config", default=None,
+                        help="Path to config.json (default: next to driver.py).")
     args = parser.parse_args()
 
     if not args.dry_run and not args.i_confirm_long_tasks_are_wmi:
-        print(
-            "REFUSED: deleting a kernel kills its whole detached process tree.\n"
-            "Long-running tasks must be launched via wmi-run.ps1 so they\n"
-            "survive kernel cleanup. Re-run with\n"
-            "  --i-confirm-long-tasks-are-wmi\n"
-            "once that is true, or use --dry-run to preview only."
-        )
+        print(driver.explain(
+            "Nothing was deleted.",
+            "Deleting a kernel also stops everything that was started inside it.",
+            "Look first with --dry-run. If no long task is running in those kernels, "
+            "run again with --i-confirm-long-tasks-are-wmi."))
         sys.exit(2)
-
-    if args.keep < 0:
-        parser.error("--keep must be zero or more.")
 
     try:
         opener, cj, base = driver.login_session(driver.load_config(args.config))
-    except (FileNotFoundError, ValueError, RuntimeError) as e:
+        kernels = driver.list_kernels(opener, cj, base=base)
+    except (OSError, ValueError, RuntimeError) as e:
         print("ERROR:", e)
         sys.exit(1)
 
-    kernels = driver.list_kernels(opener, cj, base=base)
-    # "starting" kernels are not idle: deleting one can kill a kernel
-    # that was just created and has not reached idle yet.
-    # Connected kernels may be a Notebook the user still has open;
-    # deleting one loses its variables. Treat them as busy.
-    def _protected(k):
-        return (k.get("execution_state") in ("busy", "starting")
-                or (k.get("connections") or 0) > 0)
-    busy = [k for k in kernels if _protected(k)]
-    idle = [k for k in kernels if not _protected(k)]
-    idle.sort(key=_last_activity)
-    keep_idle = idle[-args.keep:] if args.keep else []
-    keep = busy + keep_idle
-    delete = idle[: len(idle) - len(keep_idle)] if args.keep else idle
+    mine = driver.recorded_kernels(base)
+    alive = {k.get("id") for k in kernels}
+    unknown = [kid for kid in args.also if kid not in alive]
+    if unknown:
+        print("ERROR:", driver.explain(
+            "A kernel named with --also does not exist.", "Nothing was deleted.",
+            "Copy the full ID from --dry-run.", ", ".join(unknown)))
+        sys.exit(1)
+    delete, in_use, others = plan(kernels, mine, set(args.also))
 
-    print("server:", base)
-    print("kernels found: %d (protected busy/starting/connected: %d), keeping: %d, deleting: %d"
-          % (len(kernels), len(busy), len(keep), len(delete)))
-    for k in keep:
-        state = k.get("execution_state") or "unknown"
-        print("  KEEP   %s  state=%s  last_activity=%s" % (k.get("id"), state, _last_activity(k)))
+    print("%d kernel(s) on the PC: %d to delete, %d of Muse's still in use, %d not Muse's."
+          % (len(kernels), len(delete), len(in_use), len(others)))
+    _show("DELETE", delete)
+    _show("IN USE", in_use)
+    _show("NOT MUSE'S", others)
+    if others:
+        print("Kernels that are not Muse's are never deleted here. If they are piling up, "
+              "show the list to the user and let them decide. Restart Jupyter in the Tray "
+              "menu clears every kernel, and stops any work running in them.")
 
-    deleted = 0
-    failed = 0
+    if args.dry_run:
+        print("Preview only. Nothing was deleted.")
+        return
+
+    # Kernels that are already gone need no record.
+    for kid in mine - alive:
+        driver.forget_kernel(kid)
+
+    failed = []
     for k in delete:
-        kid = k.get("id")
-        if not kid:
-            failed += 1
-            print("  FAILED (no id): %r" % (k,))
-            continue
-        state = k.get("execution_state") or "unknown"
-        print("  DELETE %s  state=%s  last_activity=%s" % (kid, state, _last_activity(k)))
-        if args.dry_run:
-            continue
+        kid = k["id"]
         try:
-            req = urllib.request.Request(
-                base + "/api/kernels/" + kid, method="DELETE"
-            )
+            req = urllib.request.Request(base + "/api/kernels/" + kid, method="DELETE")
             xsrf = driver._xsrf(cj)
             if xsrf:
                 req.add_header("X-XSRFToken", xsrf)
             with opener.open(req, timeout=30) as r:
                 r.read()
-            deleted += 1
-        except Exception as e:
-            failed += 1
-            print("  FAILED %s: %s" % (kid, e))
-
-    if args.dry_run:
-        print("dry run: nothing deleted.")
-    else:
-        print("deleted: %d kernel(s), failed: %d." % (deleted, failed))
-        if failed:
-            print(
-                "ERROR: %d kernel(s) could not be deleted; the ones "
-                "listed as FAILED above are still running. Exiting "
-                "non-zero so a caller does not mistake this for a "
-                "clean sweep." % failed
-            )
-            sys.exit(1)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                failed.append("%s: %s" % (kid, e))
+                continue
+        except OSError as e:
+            failed.append("%s: %s" % (kid, e))
+            continue
+        driver.forget_kernel(kid)
+    print("Deleted %d kernel(s)." % (len(delete) - len(failed)))
+    if failed:
+        print("ERROR:", driver.explain(
+            "%d kernel(s) could not be deleted." % len(failed),
+            "They are still running on the PC.",
+            "Try again. If it keeps failing, choose Restart Jupyter in the Tray menu "
+            "when no work is running.", "; ".join(failed)))
+        sys.exit(1)
 
 
 if __name__ == "__main__":

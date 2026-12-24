@@ -9,7 +9,7 @@
 - Jupyter answers at `<tailscale-ip>:8888`, on the Tailscale address only.
 - Port 8889 is **not** an automatic backup. It is used only if someone changes `Port` in the Tray settings, and then the firewall rules must change too. `ports` in `config.json` only sets the order in which Muse tries them.
 - `jupyter/driver.py` signs in. It reads the address and the path of the password file from `jupyter/config.json`, and reads the password again at every sign-in. Nothing secret is written into the code.
-- There are two copies of `config.json`: one on the PC for the health check, and one in Muse's workspace. Each points to a password file on its own side.
+- There are two copies of `config.json`: one on the PC for the health check, and one in Muse's workspace. Each points to a password file on its own side. [Pairing](install-steps.md#step-9-pair-with-muse) writes both.
 
 **Allowed addresses.** The driver and the health check refuse to connect, before sending anything, unless `host` is a Tailscale IPv4 address (`100.64.0.0/10`) or a full `*.ts.net` name. Redirects to another address are refused too. If something unexpected answers on port 8888, stop and use [fix-bridge](../skills/fix-bridge/SKILL.md); do not keep offering it the password.
 
@@ -28,13 +28,16 @@
 
 Kernels pile up when a program crashes before `close()`. Above about 10, new ones can fail with HTTP 500.
 
-Deleting a kernel kills everything started inside it and loses the variables of any Notebook using it.
+`kernel.py` keeps a record of each kernel it creates, on Muse's side in `jupyter/.muse-kernels/`. The cleanup script deletes only kernels in that record that nobody is using. It lists all the others and leaves them alone.
 
-1. Preview: `python jupyter/cleanup-kernels.py --dry-run` (use `py` if `python` is not found).
-2. Check that every kernel it lists for deletion is yours and that no long task is running inside one.
-3. Delete: `python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi`.
+1. Look: `python jupyter/cleanup-kernels.py --dry-run`
+2. Make sure no long task is running inside a kernel marked `DELETE`. Deleting a kernel kills everything started in it.
+3. Delete: `python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi`
 
-If you are not sure whose a kernel is, leave it and ask the user.
+**Kernels marked `NOT MUSE'S`** may be the user's Notebooks, another program's work, or Muse's own from before this record existed. Show the user the list and let them decide:
+
+- Delete one they name: add `--also <full ID>`.
+- Clear everything: they choose **Restart Jupyter** in Tray, when nothing is running.
 
 ## Sign-in fails with the right password
 
@@ -43,4 +46,4 @@ Check in this order, and reset the password only at the end:
 1. The password file is one line, with no spaces after it and no hidden mark (BOM) before it.
 2. The saved password hash is in the Windows profile that Tray uses (`UserProfile` in its settings).
 3. `jupyter_server_config.py` and `jupyter_server_config.json` do not both exist and disagree.
-4. If the check on the PC passes but Muse still fails, compare Muse's own `config.json` and password file.
+4. If the check on the PC passes but Muse still fails, Muse's own copy is old. [Pair again](install-steps.md#step-9-pair-with-muse).

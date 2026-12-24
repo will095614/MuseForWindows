@@ -17,7 +17,7 @@ You cannot run anything on the PC until the bridge works. The user pastes every 
 |---|---|
 | Explain each step and check the result they report | Paste the commands and approve the Windows prompts |
 | Turn off key expiry in the Tailscale console, from your cloud browser | Create the Tailscale account, enter its sign-in in the password card, and complete any 2-step check |
-| Save the uploaded password file and test the connection | Choose the Jupyter password and upload the file |
+| Import the uploaded pairing file and test the connection | Choose the Jupyter password, run the pairing script, and upload the file it makes |
 | Say which step failed and repeat only that one | Report back after each step |
 
 ## Step 0: Put the files on the PC
@@ -52,7 +52,7 @@ Follow [install-steps.md](install-steps.md) in order. If a step fails, fix and r
 | 6 | Three scheduled tasks exist |
 | 7 | Three firewall rules exist |
 | 8 | `RunLocalMuse.bat` is in the main folder |
-| 9 | Muse has the address and the password file |
+| 9 | The PC is paired: one script on the PC, one file uploaded, one command on Muse's side |
 | 10 | `scripts/check-all.ps1` passes |
 
 On your own side, install `websocket-client` (`pip install websocket-client`). Without it you cannot run code on the PC.

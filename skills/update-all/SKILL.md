@@ -31,15 +31,13 @@ If nothing differs, say it is current and stop.
 
 ## 3. Back up
 
-First complete [Check first](../../docs/bridge-changes.md#check-first).
-
 Copy what you are about to change to a new folder **outside** the install, such as `<MuseForWindows>-backup-<YYYYMMDD-HHMMSS>`. Always include the Tray settings, `jupyter\config.json`, and `RunLocalMuse.bat`, and include `MuseBridgeTray.exe` if you will rebuild it. Skip `jupyter-env` unless you will rebuild it. Back up the files you will change in Muse's workspace too. Never put a password file in a shared or synced folder.
 
-No backup, no update.
+Then run the [safety check](../../docs/bridge-changes.md#check-first) with that folder. Go on only if it says `GO`.
 
 ## 4. Update
 
-**Never overwrite what belongs to the user:** the Tray settings, both `config.json` files, password files, `models.md`, logs, `workspace\`, and anything they added. If a new setting exists, [add only that key](../../docs/bridge-changes.md#change-settings-without-losing-any). Never change the mode or a task's run level.
+**Never overwrite what belongs to the user:** the Tray settings, both `config.json` files, password files, `models.md`, `.muse-kernels\`, logs, `workspace\`, and anything they added. If a new setting exists, [add only that key](../../docs/bridge-changes.md#change-settings-without-losing-any). Never change the mode or a task's run level.
 
 **Replace project files whole.** On a clean git install, use `git -c safe.directory=<install-root> pull --ff-only`. Otherwise copy from a verified download. Do not blend old and new text, and never use `git restore` or `git reset --hard` to force it.
 

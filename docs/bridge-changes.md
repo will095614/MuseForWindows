@@ -8,22 +8,25 @@ The bridge is your only way in. If you break it while the user is away, nobody c
 
 ## Check first
 
-Do not start until every line is true.
+Run the check on the PC, hidden, with the Python in `jupyter-env`. `GO` means you may start. `STOP` lists what is wrong; deal with that first.
 
-**For an update or a planned change**
+**For an update or a planned change:**
 
-1. `scripts/check-all` passes. An update on top of a fault hides the fault.
-2. A backup exists outside the install folder, and you have opened it to check.
-3. No long task is running, and no kernel is busy with work.
-4. The user agreed to this change.
+```text
+python scripts/bridge-gate.py --for update --backup <backup-folder> --my-kernel <k.kernel_id>
+```
 
-**For a repair**
+It wants a healthy bridge, a backup outside the install folder that matches the files in use, and no work in progress. An update on top of a fault hides the fault.
 
-The bridge is already broken, so it cannot pass. Instead:
+**For a repair:**
 
-1. You know which part is failing: Tailscale, Jupyter, Tray, or kernels. Work in that order, because a later part fails when an earlier one is down.
-2. You change only that part. Leave working parts alone.
-3. No long task would be killed. If one would, ask first.
+```text
+python scripts/bridge-gate.py --for repair --part <Tailscale|Jupyter|Tray|Kernels> --my-kernel <k.kernel_id>
+```
+
+The bridge is already broken, so here it wants a part that is really failing, and no work in progress. Change only that part. Leave working parts alone.
+
+**The check cannot ask the user for you.** They must agree to the change itself. If work in progress would stop, tell them which, and add `--user-agreed-to-stop-tasks` only after they say yes. If you cannot reach the PC, the user is making the repair there by hand; follow the same rules together.
 
 ## Never cut your own connection
 

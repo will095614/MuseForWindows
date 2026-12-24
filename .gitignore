@@ -64,3 +64,6 @@ workspace/
 *.msi
 bin/
 obj/
+
+# Record of the kernels Muse created (Muse's side)
+jupyter/.muse-kernels/

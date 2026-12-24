@@ -30,7 +30,7 @@ Muse does the work itself. The Google channels ([google/routing.md](google/routi
 |- jupyter\                     connection helpers used by Muse
 |  `- config.json               (local) address and password file path
 |- jupyter-env\                 (local) Python environment and JupyterLab
-|- scripts\                     health check and document check
+|- scripts\                     health check, pairing, safety check, document check
 |- docs\, skills\               instructions for Muse
 |- workspace\                   (local) the folder Jupyter shows in sandbox mode
 `- RunLocalMuse.bat             (local) manual start with a progress window

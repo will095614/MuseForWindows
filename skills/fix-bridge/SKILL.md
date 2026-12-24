@@ -23,15 +23,15 @@ If it worked for months and then stopped without warning, look at [key expiry](.
 
 ## 2. Repair only that part
 
-Read [Check first](../../docs/bridge-changes.md#check-first) before you change anything.
+Run the safety check in [bridge-changes.md](../../docs/bridge-changes.md#check-first) before you change anything. If Jupyter and Tray both fail, start with Tray, because Tray starts Jupyter.
 
 | Fault | Repair |
 |---|---|
 | Key expired, or expiry is on | [Turn off key expiry](../../docs/tailscale.md#turn-off-key-expiry) on both machines |
-| The PC's address changed | [Update both config files](../../docs/tailscale.md#the-pcs-address-changed) |
+| The PC's address changed | [Point both sides at it](../../docs/tailscale.md#the-pcs-address-changed) |
 | Connected but unreachable | [These causes](../../docs/tailscale.md#connected-but-still-not-reachable) |
 | Sign-in fails with the right password | [Check in this order](../../docs/jupyter.md#sign-in-fails-with-the-right-password) |
-| The PC passes but Muse fails | Muse's own `config.json`, password file, and `websocket-client`. Do not touch the PC. |
+| The PC passes but Muse fails | Muse's own copy is old: [pair again](../../docs/install-steps.md#step-9-pair-with-muse). Also check `websocket-client`. |
 | Red icon | Read the log for the cause, then the user chooses **Restart Jupyter** ([details](../../docs/tray.md#red-icon)) |
 | Nothing restarts after Exit | That is normal. The user starts Tray, or restarts the PC. |
 | Task missing or wrong | Repeat that task's commands in [Step 6](../../docs/install-steps.md#step-6-create-three-scheduled-tasks-requires-administrator-powershell) for the recorded mode |

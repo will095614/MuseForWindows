@@ -38,7 +38,7 @@ def _check_output_headless(*args, **kwargs):
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT_EXTS = (".md", ".yaml", ".yml", ".py", ".ps1", ".cs", ".html", ".json", ".gitignore")
-SKIP_DIRS = {".git", ".freebuff", "__pycache__", "jupyter-env", "Tray", "workspace"}  # Tray & workspace = local runtime/sandbox dirs when run inside an installed folder
+SKIP_DIRS = {".git", ".muse-kernels", ".freebuff", "__pycache__", "jupyter-env", "Tray", "workspace"}  # Tray & workspace = local runtime/sandbox dirs when run inside an installed folder
 EXPECTED_SKILLS = {"call-agy", "call-ai-studio", "call-gemini-web", "call-init", "fix-bridge", "update-all"}
 LEGACY_BAT = "\u555f\u52d5 MuseBridge.bat"
 

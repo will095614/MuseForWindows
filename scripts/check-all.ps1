@@ -25,16 +25,18 @@
   in the cloud browser and are confirmed separately there, never from
   this PC.
 
-  Requires jupyter/config.json next to this repo (copy
-  jupyter/config.example.json and fill in your own values first).
+  Requires jupyter/config.json, which scripts/pair.ps1 writes.
 #>
 [CmdletBinding()]
 param(
-    [string]$ConfigPath = (Join-Path $PSScriptRoot '..\jupyter\config.json'),
+    [string]$ConfigPath = '',
     [int]$KernelWarnAbove = 10
 )
 
 $ErrorActionPreference = 'Continue'
+# Not a parameter default: with -File, Windows PowerShell 5.1 has not set
+# $PSScriptRoot yet when the defaults are worked out.
+if (-not $ConfigPath) { $ConfigPath = Join-Path $PSScriptRoot '..\jupyter\config.json' }
 $RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $TrayDir = Join-Path $RepoRoot 'MuseBridge\Tray'
 $VenvDir = Join-Path $RepoRoot 'jupyter-env'
@@ -48,37 +50,63 @@ function Write-Segment {
     param([string]$Name, [string]$State, [string]$Detail)
     $results[$Name] = $State
     Write-Host "[$State] $Name - $Detail"
+    if ($State -eq 'FAIL') {
+        Write-Host "  What it means: $($Advice[$Name][0])"
+        Write-Host "  Next step: $($Advice[$Name][1])"
+    }
+}
+
+# What a failure means for the user, and what to do. Keep the wording the
+# same as ADVICE in check-all.py.
+$Advice = @{
+    'Tailscale' = @(
+        'The private connection is down, so Muse cannot reach this PC.',
+        'Open Tailscale, sign in if it asks, and wait until it says Connected. If it is not installed, do Step 2 of docs/install-steps.md.')
+    'Jupyter' = @(
+        'Muse cannot run commands or open files on this PC.',
+        'If the Tray icon is missing, double-click RunLocalMuse.bat. Otherwise choose Restart Jupyter in the Tray menu. If the password was changed, run scripts/pair.ps1 again.')
+    'Tray' = @(
+        'The bridge may work now, but may not start by itself or recover from a problem.',
+        'Fix the items above one at a time, then run this check again.')
+    'Kernels' = @(
+        'New work may fail to start.',
+        'Run python jupyter/cleanup-kernels.py --dry-run. It removes only kernels Muse left behind. If the others are piling up, close unused Notebooks.')
+    'agy CLI' = @(
+        'The bridge still works. Only the optional agy channel is affected.',
+        'Sign in to agy again. See docs/google/accounts.md.')
+}
+
+function Stop-BadConfig {
+    param([string]$What, [string]$Detail)
+    Write-Host $What
+    Write-Host '  What it means: this check cannot sign in to Jupyter, so nothing was checked.'
+    Write-Host '  Next step: run scripts\pair.ps1. It writes these settings for you.'
+    Write-Host "  Detail: $Detail ($ConfigPath)"
+    exit 1
 }
 
 # --- Config ---------------------------------------------------------------
 if (-not (Test-Path $ConfigPath)) {
-    Write-Host "Config not found: $ConfigPath"
-    Write-Host "Copy jupyter/config.example.json to jupyter/config.json and fill in your own values."
-    exit 1
+    Stop-BadConfig 'Pairing has not been done on this PC yet.' 'config.json not found'
 }
 try {
     $configRaw = (Get-Content $ConfigPath -Raw -Encoding UTF8 -ErrorAction Stop).TrimStart([char]0xFEFF)
     $config = $configRaw | ConvertFrom-Json
 } catch {
-    Write-Host "Config ${ConfigPath}: invalid JSON ($_)"
-    exit 1
+    Stop-BadConfig 'The connection settings file is damaged.' "invalid JSON ($_)"
 }
 if (-not ($config -is [pscustomobject])) {
-    Write-Host "Config ${ConfigPath}: top level must be a JSON object."
-    exit 1
+    Stop-BadConfig 'The connection settings file is damaged.' "top level must be a JSON object."
 }
 $JupyterHost = "$($config.host)".Trim()
 if ($JupyterHost -match '://|/|:' ) {
-    Write-Host "Config ${ConfigPath}: 'host' must be a bare IP/hostname, no scheme, port, or path: $JupyterHost"
-    exit 1
+    Stop-BadConfig 'The PC''s address in the connection settings is not valid.' "'host' must be a bare IP/hostname, no scheme, port, or path: $JupyterHost"
 }
 if (-not $JupyterHost -or $JupyterHost.StartsWith('<')) {
-    Write-Host "Config ${ConfigPath}: 'host' is still a placeholder; set it to your own Tailscale IP."
-    exit 1
+    Stop-BadConfig 'The PC''s address in the connection settings is not valid.' "'host' is still a placeholder; set it to your own Tailscale IP."
 }
 if ($JupyterHost -match '[\s@?#\\]') {
-    Write-Host "Config ${ConfigPath}: 'host' contains invalid characters; expected a Tailscale IPv4 address (100.64.0.0/10) or *.ts.net DNS name: $JupyterHost"
-    exit 1
+    Stop-BadConfig 'The PC''s address in the connection settings is not valid.' "'host' contains invalid characters; expected a Tailscale IPv4 address (100.64.0.0/10) or *.ts.net DNS name: $JupyterHost"
 }
 $hostAllowed = $false
 if ($JupyterHost -match '^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$') {
@@ -95,8 +123,7 @@ if ($JupyterHost -match '^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$') {
         if ($nums[0] -eq 100 -and $nums[1] -ge 64 -and $nums[1] -le 127) {
             $hostAllowed = $true
         } else {
-            Write-Host "Config ${ConfigPath}: 'host' '$JupyterHost' is outside the Tailscale IPv4 range 100.64.0.0/10; refusing to connect or send login data outside the Tailscale tunnel."
-            exit 1
+            Stop-BadConfig 'The PC''s address in the connection settings is not valid.' "'host' '$JupyterHost' is outside the Tailscale IPv4 range 100.64.0.0/10; refusing to connect or send login data outside the Tailscale tunnel."
         }
     }
 }
@@ -118,8 +145,7 @@ if (-not $hostAllowed) {
     }
 }
 if (-not $hostAllowed) {
-    Write-Host "Config ${ConfigPath}: 'host' '$JupyterHost' is not an approved Tailscale host; expected a Tailscale IPv4 address in 100.64.0.0/10 or a Tailscale MagicDNS name (*.ts.net). Refusing to connect or send login data."
-    exit 1
+    Stop-BadConfig 'The PC''s address in the connection settings is not valid.' "'host' '$JupyterHost' is not an approved Tailscale host; expected a Tailscale IPv4 address in 100.64.0.0/10 or a Tailscale MagicDNS name (*.ts.net). Refusing to connect or send login data."
 }
 if ($null -eq $config.ports) {
     $Ports = @(8888)
@@ -127,59 +153,52 @@ if ($null -eq $config.ports) {
     $Ports = @()
     foreach ($p in $config.ports) {
         if ($p -is [bool]) {
-            Write-Host "Config ${ConfigPath}: 'ports' must be integers, not booleans."
-            exit 1
+            Stop-BadConfig 'The port in the connection settings is not valid.' "'ports' must be integers, not booleans."
         }
         $pInt = 0
         if (-not [int]::TryParse("$p", [ref]$pInt) -or $pInt -lt 1 -or $pInt -gt 65535) {
-            Write-Host "Config ${ConfigPath}: 'ports' must be integers within 1-65535 (got $p)."
-            exit 1
+            Stop-BadConfig 'The port in the connection settings is not valid.' "'ports' must be integers within 1-65535 (got $p)."
         }
         $Ports += $pInt
     }
 } else {
-    Write-Host "Config ${ConfigPath}: 'ports' must be a non-empty list."
-    exit 1
+    Stop-BadConfig 'The port in the connection settings is not valid.' "'ports' must be a non-empty list."
 }
 if ($KernelWarnAbove -lt 0) { Write-Host '-KernelWarnAbove must be zero or more.'; exit 1 }
 $PasswordFile = [Environment]::ExpandEnvironmentVariables("$($config.password_file)".Trim())
 if (-not $PasswordFile -or $PasswordFile.StartsWith('<')) {
-    Write-Host "Config ${ConfigPath}: 'password_file' is still a placeholder; set it to your Jupyter password file."
-    exit 1
+    Stop-BadConfig 'The password file is missing or cannot be used.' "'password_file' is still a placeholder; set it to your Jupyter password file."
 }
 if (-not [System.IO.Path]::IsPathRooted($PasswordFile)) {
     $configDir = Split-Path -Path (Resolve-Path $ConfigPath).Path -Parent
     $PasswordFile = [System.IO.Path]::GetFullPath((Join-Path $configDir $PasswordFile))
 }
 if (-not (Test-Path -LiteralPath $PasswordFile)) {
-    Write-Host "Config ${ConfigPath}: password_file not found: $PasswordFile"
-    exit 1
+    Stop-BadConfig 'The password file is missing or cannot be used.' "password_file not found: $PasswordFile"
 }
 if (Test-Path -LiteralPath $PasswordFile -PathType Container) {
-    Write-Host "Config ${ConfigPath}: password_file is a directory, not a file: $PasswordFile"
-    exit 1
+    Stop-BadConfig 'The password file is missing or cannot be used.' "password_file is a directory, not a file: $PasswordFile"
 }
 $pwCheck = (Get-Content -LiteralPath $PasswordFile -Raw -Encoding UTF8).TrimStart([char]0xFEFF).Trim()
 if (-not $pwCheck) {
-    Write-Host "Config ${ConfigPath}: password_file is empty or whitespace-only: $PasswordFile"
-    exit 1
+    Stop-BadConfig 'The password file is missing or cannot be used.' "password_file is empty or whitespace-only: $PasswordFile"
 }
 
 # --- 1. Tailscale ---------------------------------------------------------
 try {
     $tsCmd = Get-Command tailscale -ErrorAction SilentlyContinue
     $tsExe = if ($tsCmd) { $tsCmd.Source } elseif (Test-Path 'C:\Program Files\Tailscale\tailscale.exe') { 'C:\Program Files\Tailscale\tailscale.exe' } else { $null }
-    if (-not $tsExe) { throw 'tailscale command not found' }
+    if (-not $tsExe) { throw 'Tailscale is not installed, or this window cannot find it' }
     $tsRaw = & $tsExe status --json 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "tailscale status --json exited $LASTEXITCODE" }
     $tsJson = $tsRaw | ConvertFrom-Json
     if ($tsJson.BackendState -eq 'Running' -and $tsJson.Self.Online -eq $true) {
         Write-Segment 'Tailscale' 'PASS' 'client up (BackendState=Running, Self.Online=true)'
     } else {
-        Write-Segment 'Tailscale' 'FAIL' "tailscale not online (BackendState=$($tsJson.BackendState), Self.Online=$($tsJson.Self.Online))"
+        Write-Segment 'Tailscale' 'FAIL' "Tailscale is not connected (BackendState=$($tsJson.BackendState), Self.Online=$($tsJson.Self.Online))"
     }
 } catch {
-    Write-Segment 'Tailscale' 'FAIL' "tailscale status failed: $_"
+    Write-Segment 'Tailscale' 'FAIL' "$_"
 }
 
 # --- 2. Jupyter login -----------------------------------------------------
@@ -232,7 +251,7 @@ try {
     }
     if (-not $jupyterBase) {
         $errHint = if ($loginError) { "last error: $loginError; " } else { '' }
-        Write-Segment 'Jupyter' 'FAIL' "login page did not answer or login failed on ports $($Ports -join ', ') (${errHint}check password file and Tray log)"
+        Write-Segment 'Jupyter' 'FAIL' "could not sign in on port(s) $($Ports -join ', ') (${errHint}password file: $PasswordFile)"
     }
 } catch {
     Write-Segment 'Jupyter' 'FAIL' "$_"
@@ -693,12 +712,12 @@ public static class MuseBridgeProcCheck
     }
 
     $problems = @()
-    if (-not $tray) { $problems += 'MuseBridgeTray process not running' }
-    if ($missingTasks.Count -gt 0) { $problems += "scheduled task(s) missing: $($missingTasks -join ', ')" }
-    if ($missingFw.Count -gt 0) { $problems += "firewall rule(s) missing: $($missingFw -join ', ')" }
-    if (-not $venvOk) { $problems += "venv incomplete: $VenvPython or jupyter.exe missing (a folder alone is not a venv)" }
+    if (-not $tray) { $problems += 'Tray is not running (double-click RunLocalMuse.bat)' }
+    if ($missingTasks.Count -gt 0) { $problems += "scheduled task(s) missing: $($missingTasks -join ', ') (install-steps.md step 6)" }
+    if ($missingFw.Count -gt 0) { $problems += "firewall rule(s) missing: $($missingFw -join ', ') (install-steps.md step 7)" }
+    if (-not $venvOk) { $problems += "Python environment incomplete: $VenvPython or jupyter.exe missing (install-steps.md step 3)" }
     if ($kernelspecProblem) { $problems += $kernelspecProblem }
-    if (-not $trayExeOk) { $problems += "MuseBridgeTray.exe missing: $TrayDir" }
+    if (-not $trayExeOk) { $problems += "MuseBridgeTray.exe missing: $TrayDir (install-steps.md step 5)" }
     foreach ($sp in $traySettingsProblems) { $problems += $sp }
     if (-not $traySettingsOk) { $problems += "MuseBridgeTray.settings.json missing: $TrayDir (re-run install-steps.md step 5 to rewrite it)" }
     if (-not $settingsOk) { $problems += "$settingsDetail (re-run install-steps.md step 6 for that task)" }
@@ -710,7 +729,7 @@ public static class MuseBridgeProcCheck
         $privPart = if ($procPrivSummary) { "; $procPrivSummary" } else { '' }
         Write-Segment 'Tray' 'PASS' ("MuseBridgeTray running (mode: $mode, PID $(($tray | Select-Object -First 1).Id)$privPart); scheduled tasks: $($foundTasks -join ', ') (settings ok); firewall rules: $($fwRules -join ', '); venv executables ok; kernelspec native; Tray files ok; install-folder ACL ok; heartbeat fresh ($([int]$hbAge) s)$noteStr")
     } else {
-        Write-Segment 'Tray' 'FAIL' (($problems -join '; ') + " (found tasks: $($foundTasks -join ', '))$noteStr")
+        Write-Segment 'Tray' 'FAIL' ("$($problems.Count) problem(s) found$noteStr`n  - " + ($problems -join "`n  - "))
     }
 } catch {
     Write-Segment 'Tray' 'FAIL' "$_"
@@ -726,7 +745,7 @@ if (-not $jupyterBase) {
         $kernels = Invoke-RestMethod @reqParams
         $count = @($kernels).Count
         if ($count -gt $KernelWarnAbove) {
-            Write-Segment 'Kernels' 'FAIL' "$count kernels on server (above warn level $KernelWarnAbove); clean up with: python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi  (or py if python is not on PATH; preview first with --dry-run)"
+            Write-Segment 'Kernels' 'FAIL' "$count kernels are open, more than the limit of $KernelWarnAbove"
         } else {
             Write-Segment 'Kernels' 'PASS' "$count kernel(s) on server"
         }
@@ -751,7 +770,7 @@ try {
         if (Test-Path -LiteralPath $cand) { $agyExe = $cand }
     }
     if (-not $agyExe -or -not (Test-Path -LiteralPath $agyExe)) {
-        Write-Segment 'agy CLI' 'SKIP' 'agy not installed; optional dispatch channel disabled (install Antigravity CLI and re-run call-init to enable)'
+        Write-Segment 'agy CLI' 'SKIP' 'agy is not installed. It is optional; the bridge does not need it'
         $agyDone = $true
     }
     $helpOut = if ($agyDone) { '' } else { & $agyExe --help 2>&1 | Out-String }
@@ -760,10 +779,10 @@ try {
     } elseif ($LASTEXITCODE -eq 0 -and $helpOut) {
         Write-Segment 'agy CLI' 'PASS' "agy found at $agyExe and answers --help"
     } else {
-        Write-Segment 'agy CLI' 'FAIL' 'agy found but --help did not succeed (if login expired, re-login via agy login --no-browser or interactively on the PC - see docs/google/accounts.md)'
+        Write-Segment 'agy CLI' 'FAIL' 'agy is installed but does not answer'
     }
 } catch {
-    Write-Segment 'agy CLI' 'FAIL' "agy check failed: $_ (if login expired, re-login via agy login --no-browser or interactively on the PC - see docs/google/accounts.md)"
+    Write-Segment 'agy CLI' 'FAIL' "agy check failed: $_"
 }
 
 # --- Summary --------------------------------------------------------------
@@ -773,7 +792,7 @@ $results.GetEnumerator() | ForEach-Object { Write-Host "  $($_.Key): $($_.Value)
 $skipped = @($results.GetEnumerator() | Where-Object { $_.Value -eq 'SKIP' } | ForEach-Object { $_.Key })
 if ($results.Values -contains 'FAIL') {
     if ($skipped.Count -gt 0) { Write-Host "Skipped segment(s): $($skipped -join ', ')" }
-    Write-Host 'Result: FAIL - fix the failing segment(s) above.'
+    Write-Host 'Result: FAIL - follow the next step under the first [FAIL] above, then run this again.'
     exit 1
 }
 if ($skipped.Count -gt 0) {

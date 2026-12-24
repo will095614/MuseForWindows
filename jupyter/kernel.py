@@ -20,8 +20,9 @@ Behaviour kept from the original:
   an ``atexit`` hook also calls ``close()`` as a backstop if the
   caller forgets. Auto-delete on close is the primary defence
   against accumulation (too many kernels make kernel creation
-  fail); ``cleanup-kernels.py`` is only a manual fallback for
-  kernels leaked by crashes or older code. Before closing, make
+  fail). Each kernel is recorded while it exists, so
+  ``cleanup-kernels.py`` can later remove the ones a crash left
+  behind without touching anyone else's. Before closing, make
   sure no long-running process is attached to the kernel (see
   below).
 - If the kernel disappears from the server while ``execute()`` waits
@@ -56,6 +57,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import driver
 
 
+def _import_websocket():
+    try:
+        import websocket
+    except ImportError as e:
+        raise RuntimeError(driver.explain(
+            "A package Muse needs is missing on Muse's own side.",
+            "Muse can sign in to the PC but cannot run code there.",
+            "Run `pip install websocket-client` in Muse's environment, not on the PC.",
+            str(e))) from e
+    return websocket
+
+
 class KernelDiedError(RuntimeError):
     """The kernel disappeared from the server while waiting for output.
 
@@ -63,6 +76,15 @@ class KernelDiedError(RuntimeError):
     this means the kernel itself is gone (crashed, deleted, or the
     server restarted it away).
     """
+
+    def __init__(self, kernel_id, when):
+        super().__init__(driver.explain(
+            "The kernel running this code is gone.",
+            "The code stopped part-way, and its variables are lost. Some of its work may "
+            "already be done.",
+            "Check what was finished before running it again. If it dies again, read "
+            "jupyter.log on the PC; running out of memory is a common cause.",
+            "kernel %s, %s" % (kernel_id, when)))
 
 
 # How many times close() retries the DELETE, and the pause between tries.
@@ -90,10 +112,12 @@ def _cleanup_kernel(ws_box, session_obj, kernel_id):
     for attempt in range(1, _CLOSE_DELETE_ATTEMPTS + 1):
         try:
             session_obj._api("DELETE", "/api/kernels/%s" % kernel_id)
+            driver.forget_kernel(kernel_id)
             return
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 # Kernel is already gone on the server (died or externally deleted).
+                driver.forget_kernel(kernel_id)
                 return
             last_error = e
             print(
@@ -112,13 +136,12 @@ def _cleanup_kernel(ws_box, session_obj, kernel_id):
             )
             if attempt < _CLOSE_DELETE_ATTEMPTS:
                 time.sleep(_CLOSE_DELETE_RETRY_DELAY_SECONDS)
-    print(
-        "warning: could not delete kernel %s after %d attempts: %s; "
-        "it may still be running on the server -- sweep it with "
-        "cleanup-kernels.py"
-        % (kernel_id, _CLOSE_DELETE_ATTEMPTS, last_error),
-        file=sys.stderr,
-    )
+    print("warning: " + driver.explain(
+        "A kernel Muse created could not be deleted.",
+        "It may still be running on the PC. The work itself is not affected.",
+        "When the connection is stable, run cleanup-kernels.py --dry-run.",
+        "kernel %s, %d attempts: %s" % (kernel_id, _CLOSE_DELETE_ATTEMPTS, last_error)),
+        file=sys.stderr)
 
 
 class _Session:
@@ -150,8 +173,17 @@ class JupyterKernel:
         self._finalizer = None
         self.last_timeout_idle_confirmed = None
         self.session_obj = _Session()
-        k = self.session_obj._api("POST", "/api/kernels", {"name": "python3"})
+        try:
+            k = self.session_obj._api("POST", "/api/kernels", {"name": "python3"})
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(driver.explain(
+                "The PC could not start a new kernel.",
+                "The connection works, but Muse cannot run code yet. Nothing was run.",
+                "Too many open kernels is the usual cause. Run cleanup-kernels.py "
+                "--dry-run to see them. If there are few, read jupyter.log on the PC.",
+                "HTTP %d from /api/kernels" % e.code)) from e
         self.kernel_id = k["id"]
+        driver.record_kernel(self.kernel_id, self.session_obj.base)
         # weakref.finalize runs on GC and at interpreter exit (atexit)
         # without holding a strong reference to self, and is detached by close().
         self._finalizer = weakref.finalize(
@@ -164,7 +196,7 @@ class JupyterKernel:
             raise
 
     def _connect_ws(self):
-        import websocket
+        websocket = _import_websocket()
         ws_url = (
             self.session_obj.base.replace("http://", "ws://")
             + "/api/kernels/%s/channels" % self.kernel_id
@@ -290,10 +322,7 @@ class JupyterKernel:
 
             alive, exec_state = self._query_kernel_status()
             if not alive:
-                raise KernelDiedError(
-                    "kernel %s died while waiting for idle after timeout "
-                    "interrupt of execute_request %s" % (self.kernel_id, msg_id)
-                )
+                raise KernelDiedError(self.kernel_id, "while waiting for idle after timeout interrupt of execute_request")
             if exec_state is not None:
                 last_state = exec_state
             if exec_state == "idle":
@@ -307,10 +336,7 @@ class JupyterKernel:
         if not confirmed_idle:
             alive, exec_state = self._query_kernel_status()
             if not alive:
-                raise KernelDiedError(
-                    "kernel %s died while waiting for idle after timeout "
-                    "interrupt of execute_request %s" % (self.kernel_id, msg_id)
-                )
+                raise KernelDiedError(self.kernel_id, "while waiting for idle after timeout interrupt of execute_request")
             if exec_state is not None:
                 last_state = exec_state
             if exec_state == "idle":
@@ -390,26 +416,20 @@ class JupyterKernel:
                 # Normal 10 s poll window while long-running code emits no
                 # output; only verify the kernel itself has not vanished.
                 if not self._kernel_alive():
-                    raise KernelDiedError(
-                        "kernel %s died while waiting for output of "
-                        "execute_request %s" % (self.kernel_id, msg_id)
-                    )
+                    raise KernelDiedError(self.kernel_id, "while waiting for output of execute_request")
                 continue
             except Exception as e:
                 # Non-timeout socket failure: distinguish dead kernel from
                 # lost websocket so we never spin hammering REST for 300 s.
                 if not self._kernel_alive():
-                    raise KernelDiedError(
-                        "kernel %s died while waiting for output of "
-                        "execute_request %s" % (self.kernel_id, msg_id)
-                    )
+                    raise KernelDiedError(self.kernel_id, "while waiting for output of execute_request")
                 consecutive_errors += 1
                 if isinstance(e, websocket.WebSocketConnectionClosedException) or consecutive_errors >= 3:
-                    raise RuntimeError(
-                        "websocket connection lost for kernel %s while "
-                        "waiting for execute_request %s: %s"
-                        % (self.kernel_id, msg_id, e)
-                    ) from e
+                    raise RuntimeError(driver.explain(
+                        "The connection dropped while the code was running.",
+                        "The code may still be running on the PC. Muse cannot see its output.",
+                        "Do not run it again yet. Reconnect, then check what was finished.",
+                        "kernel %s: %s" % (self.kernel_id, e))) from e
                 time.sleep(0.5)
                 continue
             mt = msg.get("msg_type")
@@ -420,14 +440,16 @@ class JupyterKernel:
                 out.append(content.get("data", {}).get("text/plain", ""))
             elif mt == "error":
                 err.append("\n".join(content.get("traceback", [])))
+            elif mt == "status" and content.get("execution_state") in ("restarting", "dead"):
+                # Jupyter replaces a crashed kernel under the same ID, so
+                # without this the caller would wait for the full timeout.
+                raise KernelDiedError(self.kernel_id, "Jupyter reported it %s"
+                                      % content["execution_state"])
             elif mt == "status" and content.get("execution_state") == "idle":
                 if (msg.get("parent_header") or {}).get("msg_id") == msg_id:
                     idle = True
         if not idle and not self._kernel_alive():
-            raise KernelDiedError(
-                "kernel %s died while waiting for output of "
-                "execute_request %s" % (self.kernel_id, msg_id)
-            )
+            raise KernelDiedError(self.kernel_id, "while waiting for output of execute_request")
         if not idle:
             # Auto-interrupt on timeout and wait to confirm the kernel
             # returns to idle before returning/reporting. Never claim the
@@ -439,17 +461,11 @@ class JupyterKernel:
                 interrupt_sent = True
             except urllib.error.HTTPError as e:
                 if e.code == 404:
-                    raise KernelDiedError(
-                        "kernel %s died during timeout interrupt for "
-                        "execute_request %s" % (self.kernel_id, msg_id)
-                    )
+                    raise KernelDiedError(self.kernel_id, "during timeout interrupt for execute_request")
                 interrupt_error = e
             except Exception as e:
                 if not self._kernel_alive():
-                    raise KernelDiedError(
-                        "kernel %s died during timeout interrupt for "
-                        "execute_request %s" % (self.kernel_id, msg_id)
-                    )
+                    raise KernelDiedError(self.kernel_id, "during timeout interrupt for execute_request")
                 interrupt_error = e
 
             if interrupt_sent:
@@ -459,10 +475,7 @@ class JupyterKernel:
             else:
                 alive, final_state = self._query_kernel_status()
                 if not alive:
-                    raise KernelDiedError(
-                        "kernel %s died during timeout interrupt for "
-                        "execute_request %s" % (self.kernel_id, msg_id)
-                    )
+                    raise KernelDiedError(self.kernel_id, "during timeout interrupt for execute_request")
                 confirmed_idle = final_state == "idle"
 
             self.last_timeout_idle_confirmed = confirmed_idle
@@ -483,25 +496,15 @@ class JupyterKernel:
                         file=sys.stderr,
                     )
             else:
-                if interrupt_sent:
-                    warn_msg = (
-                        "execute() timed out after %ss on kernel %s; "
-                        "auto-interrupt was sent, but kernel did not confirm "
-                        "idle within %ss (state=%s) -- code may STILL BE "
-                        "RUNNING. Do not report it stopped; check k.state() "
-                        "and call k.restart() or k.close() before reusing."
-                        % (timeout, self.kernel_id,
-                           _TIMEOUT_INTERRUPT_WAIT_SECONDS, final_state)
-                    )
-                else:
-                    warn_msg = (
-                        "execute() timed out after %ss on kernel %s; "
-                        "auto-interrupt failed (%s) and kernel idle could not "
-                        "be confirmed (state=%s) -- code may STILL BE RUNNING. "
-                        "Do not report it stopped; check k.state() and call "
-                        "k.interrupt(), k.restart(), or k.close()."
-                        % (timeout, self.kernel_id, interrupt_error, final_state)
-                    )
+                warn_msg = driver.explain(
+                    "The code ran past its %s-second limit, and Muse could not confirm "
+                    "that it stopped." % timeout,
+                    "It may STILL BE RUNNING on the PC.",
+                    "Do not report it as stopped. Check k.state(), then call k.restart() "
+                    "or k.close().",
+                    "kernel %s, state=%s, interrupt %s" % (
+                        self.kernel_id, final_state,
+                        "sent" if interrupt_sent else "failed: %s" % interrupt_error))
                 print("warning: " + warn_msg, file=sys.stderr)
                 if err and not err[-1].endswith("\n"):
                     err.append("\n")
@@ -542,13 +545,10 @@ def main():
             print(err)
             print("timed_out:", to)
     except KernelDiedError as e:
-        print("ERROR: kernel died:", e, file=sys.stderr)
+        print("ERROR:", e, file=sys.stderr)
         sys.exit(1)
     except Exception as e:
-        print("ERROR: could not create/run kernel:", e, file=sys.stderr)
-        print("If this is HTTP 500, kernels may have accumulated: run "
-              "scripts/check-all and preview jupyter/cleanup-kernels.py "
-              "--dry-run before deleting anything.", file=sys.stderr)
+        print("ERROR:", e, file=sys.stderr)
         sys.exit(1)
     print("closed")
 

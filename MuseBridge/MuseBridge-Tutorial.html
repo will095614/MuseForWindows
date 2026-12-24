@@ -94,7 +94,7 @@ Each step below includes "What success looks like" and "What to do if it fails".
   <pre><code>tailscale set --unattended=true</code></pre></li>
   <li>Note your Tailscale IP: run the command below and press Enter:
   <pre><code>tailscale ip -4</code></pre>
-  The <code>100.x.x.x</code> address printed on screen is your Tailscale IP. Write it down—you will need it in Step 9.</li>
+  The <code>100.x.x.x</code> address printed on screen is your Tailscale IP. Step 9 finds it for you.</li>
   <li><b>Disable key expiry on both devices in Tailscale:</b> Tailscale machine keys expire after 180 days by default, and on the day a key expires the tunnel drops silently. Tell your Muse "disable Tailscale key expiry on both of my devices", and Muse will open a browser to the Tailscale admin console (<code>https://login.tailscale.com/admin/machines</code>) and turn off key expiry (<code>Disable key expiry</code>) for both your Windows PC and the Muse VM.</li>
 </ol>
 <p><b>What success looks like:</b> The Tailscale icon shows Connected, <code>tailscale ip -4</code> prints a <code>100.x.x.x</code> IP address, and both devices (your Windows PC + the Muse VM) show <code>Key expiry disabled</code> in the admin console.</p>
@@ -378,28 +378,20 @@ $bat = @'
 foreach ($n in "Start MuseBridge.bat","啟動 MuseBridge.bat") { Remove-Item (Join-Path ([Environment]::GetFolderPath("Desktop")) $n) -Force -ErrorAction SilentlyContinue }</code></pre>
 <p><b>What success looks like:</b> <code>RunLocalMuse.bat</code> sits in the root of your MuseForWindows folder with a <code>.bat</code> extension. Double-click it once: the progress bar walks through each step and shows <b>Done</b>; close the window. Tray also starts automatically after boot, so you do not need to click it every day.</p>
 <div class="warn"><b>What to do if it fails:</b> If an extra <code>.txt</code> gets appended when saving, turn on "View → File name extensions" in File Explorer and rename the file to <code>RunLocalMuse.bat</code>. If it gets stuck waiting for Tailscale / Jupyter, check the bottom-right Tray icon color first (see "Daily use"), then refer to the Step 10 check results to fix the corresponding step. If it errors on the very first line (around <code>@echo off</code>), the file was saved with a BOM: re-save it as UTF-8 (without BOM) and try again. If it stops saying it cannot get the Tailscale IP, Tailscale is not connected yet: confirm Tailscale shows Connected and run it again—do not change the IP to <code>127.0.0.1</code>, as Jupyter does not bind to that address.</div>
-<h3>Step 9: Fill In the Config File and Hand Off the Password and Tailscale IP to Your Muse</h3>
-<div class="danger"><b>Never paste your password directly into chat.</b> Follow the numbered steps below without skipping any.</div>
+<h3>Step 9: Pair with Your Muse</h3>
+<div class="danger"><b>Never paste your password into chat.</b> The steps below send it as a file instead.</div>
 <ol>
-  <li><b>Where the password came from:</b> The Jupyter password you created by hand in Step 4 (typed twice without characters appearing on screen). That password exists only on your PC and is never printed or written to any file automatically.</li>
-  <li><b>Create a password file yourself:</b> Create a new plain text file on your PC named <code>jupyter-password.txt</code> whose content is <b>only that password on a single line</b>, with nothing else added. You create this file yourself.</li>
-  <li><b>Upload it to Muse as an attachment:</b> Use Muse's file upload feature to attach and send <code>jupyter-password.txt</code> to your own Muse. <b>Do not type or paste the password into the chat box</b>, and do not take a screenshot of the password.</li>
-  <li><b>How Muse stores it when received:</b> Muse saves this file inside its own workspace (for example, <code>jupyter-password.txt</code> next to <code>jupyter/config.json</code>) and writes the full path into the <code>password_file</code> field of Muse's <code>jupyter/config.json</code>. <b>At the same time, create a <code>config.json</code> on your Windows PC</b> (for Step 10's <code>check-all.ps1</code> to verify local login—without it, Step 10 fails immediately with <code>Config not found</code>): generate it with PowerShell <code>ConvertTo-Json</code>—do not hand-write the JSON in a text editor, because a Windows path typed with single backslashes is invalid JSON. Paste in PowerShell (replace <code>100.x.x.x</code> with the Tailscale IP you noted in Step 2; <code>password_file</code> is the path to <code>jupyter-password.txt</code> <b>on your PC</b>, and <code>ports</code> stays <code>@(8888)</code>—only change it to <code>@(8889)</code> if you manually changed Tray's <code>Port</code> setting and Step 7 firewall rules):
+  <li>Check that the Tray icon is <b>green</b>. If it is not, double-click <code>RunLocalMuse.bat</code> and wait until it says Done.</li>
+  <li>Paste this in PowerShell (use an administrator window if your folder is <code>C:\MuseForWindows</code>):
   <pre><code>$MuseRoot = "C:\MuseForWindows"   # or "$env:USERPROFILE\MuseForWindows"
-[ordered]@{
-  host = "100.x.x.x"
-  password_file = "$MuseRoot\MuseBridge\Tray\jupyter-password.txt"
-  ports = @(8888)
-} | ConvertTo-Json | Set-Content -Path "$MuseRoot\jupyter\config.json" -Encoding utf8
-Get-Content "$MuseRoot\jupyter\config.json"</code></pre>
-  <code>config.json</code> stores only the file path, never the password itself. Keep the password file on your PC in a location only you can access (such as <code>&lt;MuseForWindows&gt;\MuseBridge\Tray\jupyter-password.txt</code>—for example, <code>C:\MuseForWindows\MuseBridge\Tray\jupyter-password.txt</code> or <code>%USERPROFILE%\MuseForWindows\MuseBridge\Tray\jupyter-password.txt</code>—not on your Desktop and not in a synced folder like OneDrive or Dropbox). Do not delete it before Step 10's acceptance check passes, and keep it if you plan to run <code>check-all.ps1</code> again later.</li>
-  <li><b>How Muse uses it going forward:</b> Each time Muse connects and logs in, it reads the file pointed to by <code>password_file</code> (<code>jupyter/driver.py</code> re-reads the file on every login and does not store the password elsewhere). <b>Never paste the password back into chat</b>, and never write it into the repo, logs, or any file to be committed.</li>
-  <li><b>If you forget or want to change the password:</b> Follow Step 4 again to set a new password (you do not need to redo any other steps), then repeat items 2–4 of this section to create the file, upload it, and update the path in <code>config.json</code> (if the filename and path stayed the same, the path needs no change).</li>
-  <li><b>If you want to remove the password file:</b> Delete <code>jupyter-password.txt</code> from Muse's workspace and clear or update the <code>password_file</code> field in <code>jupyter/config.json</code>; also reset the Jupyter password on your PC (see item 6 above / Step 4) so the old password is truly invalidated—deleting the file without changing the Jupyter password leaves the old password able to log in.</li>
+powershell -ExecutionPolicy Bypass -NoProfile -File "$MuseRoot\scripts\pair.ps1"</code></pre>
+  It finds your PC's address by itself, asks for the password you chose in Step 4, and checks that it works. Nothing appears while you type the password; that is normal.</li>
+  <li>When it says <b>Done</b>, it shows the path of one file: <code>muse-pairing-password.json</code>. Upload that file to Muse as an attachment and say <b>"Pair with this file."</b></li>
+  <li>When Muse says it is connected, delete that file from your PC.</li>
 </ol>
-<p>After completing the password handoff, tell your Muse three things: your <b>Tailscale IP</b> (the <code>100.x.x.x</code> from Step 2), that the <b>port is 8888</b>, and that <b>you have already handed off the password via file</b>. Ask Muse to test the connection, for example: "List the files on my Desktop." If it can read them, the connection works.</p>
-<p><b>What success looks like:</b> In <code>jupyter/config.json</code>, <code>host</code> is your real Tailscale IP (not the example placeholder) and <code>password_file</code> is the real path to your password file.</p>
-<div class="warn"><b>What to do if it fails:</b> If <code>host</code> or <code>password_file</code> still has the example placeholder text, Step 10's check will stop with an error right away: fill in real values for both fields before running Step 10.</div>
+<p><b>What success looks like:</b> the window says <b>It works</b> and <b>Done</b>, and Muse says it is connected. Try asking: "List the files on my Desktop."</p>
+<div class="warn"><b>What to do if it fails:</b> The message tells you the next step. Nothing is saved until the password works, so you can run it again as often as you like.</div>
+<p><b>Good to know:</b> the pairing file and <code>jupyter-password.txt</code> hold your password in plain text. Keep them out of the Desktop and synced folders such as OneDrive. To change the password later, repeat Step 4, choose "Restart Jupyter" in the Tray menu, and repeat this step. Changing the password is also how you cut Muse off.</p>
 
 <h3>Step 10: Run the Full Check (check-all)</h3>
 <ol>
@@ -443,11 +435,11 @@ powershell -ExecutionPolicy Bypass -NoProfile -File .\scripts\check-all.ps1</cod
 <h3>What should I click if Windows Firewall asks to "Allow access"?</h3>
 <p>The first time Jupyter starts, Windows may show a firewall prompt. Check only <b>Private</b> (Private networks) and <b>do not check Public</b> (Public networks), then click "Allow access". Jupyter only needs access for Tailscale (Private network); checking Public would expose port 8888 externally, which is unnecessary and unsafe. Step 7 already created three system firewall rules (allowing only the Tailscale subnet), so this prompt usually will not appear.</p>
 <h3>What if my Tailscale IP changes?</h3>
-<p>The IP usually stays the same across reboots, but if it changes (for example, after switching networks), Muse will not be able to reach the old IP and Jupyter stays bound to the old IP until restarted. To recover: (1) check the new IP on your PC with <code>tailscale ip -4</code> and tell your Muse; (2) update <code>host</code> in <b>both</b> <code>jupyter/config.json</code> copies (update the PC copy yourself since Muse cannot reach the old IP yet, and ask Muse to update its cloud-workspace copy); (3) right-click the Tray icon → <b>"Restart Jupyter"</b> so Jupyter rebinds to the new IP; (4) re-run Step 10's <code>check-all.ps1</code> to confirm everything passes.</p>
+<p>The IP usually stays the same across reboots, but if it changes (for example, after switching networks), Muse will not be able to reach the old IP and Jupyter stays bound to the old IP until restarted. To recover: (1) check the new IP on your PC with <code>tailscale ip -4</code> and tell your Muse; (2) right-click the Tray icon → <b>"Restart Jupyter"</b> so it uses the new IP; (3) repeat Step 9 to pair again; (4) re-run Step 10's <code>check-all.ps1</code> to confirm everything passes.</p>
 <h3>agy, web Gemini, or AI Studio asks to sign in again?</h3>
 <p>These are optional Google channels, and their sign-ins expire from time to time. Tell Muse which one stopped working. Muse signs in again using the password card, and you confirm the 2-step check if one appears. Muse never links a paid key or turns on billing.</p>
 <h3>Forgot the Jupyter password?</h3>
-<p>Re-run Step 4 to set a new password—no reinstallation needed. After resetting it, restart Jupyter / Tray so the new password takes effect, and remember to hand off the new password to Muse again via text-file handoff.</p>
+<p>Re-run Step 4 to set a new password—no reinstallation needed. After resetting it, restart Jupyter / Tray so the new password takes effect, then repeat Step 9 so Muse gets the new one.</p>
 <h3>Port 8888 is already in use?</h3>
 <p>Usually a previous Jupyter instance is still running. Right-click → "Restart Jupyter"; if that still fails, check the Tray log to see which process is holding the port, close that process, and restart Jupyter.</p>
 <h3>Python not found?</h3>

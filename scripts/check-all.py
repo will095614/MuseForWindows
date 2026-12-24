@@ -72,9 +72,37 @@ import driver
 RESULTS = {}
 
 
+# What a failure means for the user, and what to do. Keep the wording the
+# same as $Advice in check-all.ps1.
+ADVICE = {
+    "Tailscale": (
+        "The private connection is down, so Muse cannot reach this PC.",
+        "Open Tailscale, sign in if it asks, and wait until it says Connected. "
+        "If it is not installed, do Step 2 of docs/install-steps.md."),
+    "Jupyter": (
+        "Muse cannot run commands or open files on this PC.",
+        "If the Tray icon is missing, double-click RunLocalMuse.bat. Otherwise choose "
+        "Restart Jupyter in the Tray menu. If the password was changed, run scripts/pair.ps1 again."),
+    "Tray": (
+        "The bridge may work now, but may not start by itself or recover from a problem.",
+        "Fix the items above one at a time, then run this check again."),
+    "Kernels": (
+        "New work may fail to start.",
+        "Run python jupyter/cleanup-kernels.py --dry-run. It removes only kernels Muse left "
+        "behind. If the others are piling up, close unused Notebooks."),
+    "agy CLI": (
+        "The bridge still works. Only the optional agy channel is affected.",
+        "Sign in to agy again. See docs/google/accounts.md."),
+}
+
+
 def segment(name, state, detail):
     RESULTS[name] = state
     print("[%s] %s - %s" % (state, name, detail))
+    if state == "FAIL" and "Next step:" not in detail:
+        means, next_step = ADVICE[name]
+        print("  What it means: %s" % means)
+        print("  Next step: %s" % next_step)
 
 
 def check_tailscale():
@@ -95,7 +123,7 @@ def check_tailscale():
         if os.path.exists(fallback):
             exe = fallback
     if not exe:
-        segment("Tailscale", "FAIL", "tailscale command not found on PATH")
+        segment("Tailscale", "FAIL", "Tailscale is not installed, or this window cannot find it")
         return
     try:
         proc = _run_headless(
@@ -119,7 +147,7 @@ def check_tailscale():
         segment("Tailscale", "PASS", "client up (BackendState=Running, Self.Online=true)")
     else:
         segment("Tailscale", "FAIL",
-                "tailscale not online (BackendState=%s, Self.Online=%s)" % (state, online))
+                "Tailscale is not connected (BackendState=%s, Self.Online=%s)" % (state, online))
 
 
 def check_jupyter(config):
@@ -790,18 +818,18 @@ def check_tray(config_ports=None):
 
     problems = []
     if not running:
-        problems.append("MuseBridgeTray process not running")
+        problems.append("Tray is not running (double-click RunLocalMuse.bat)")
     if missing_tasks:
-        problems.append("scheduled task(s) missing: %s" % ", ".join(missing_tasks))
+        problems.append("scheduled task(s) missing: %s (install-steps.md step 6)" % ", ".join(missing_tasks))
     if missing_fw:
-        problems.append("firewall rule(s) missing: %s" % ", ".join(missing_fw))
+        problems.append("firewall rule(s) missing: %s (install-steps.md step 7)" % ", ".join(missing_fw))
     if not venv_ok:
-        problems.append("venv incomplete: %s or jupyter.exe missing "
-                        "(a folder alone is not a venv)" % VENV_PYTHON)
+        problems.append("Python environment incomplete: %s or jupyter.exe missing "
+                        "(install-steps.md step 3)" % VENV_PYTHON)
     if kernelspec_problem:
         problems.append(kernelspec_problem)
     if not tray_exe_ok:
-        problems.append("MuseBridgeTray.exe missing: %s" % TRAY_DIR)
+        problems.append("MuseBridgeTray.exe missing: %s (install-steps.md step 5)" % TRAY_DIR)
     for _sp in tray_settings_problems:
         problems.append(_sp)
     if not tray_settings_ok:
@@ -828,8 +856,8 @@ def check_tray(config_ports=None):
                 "fresh (%d s)%s"
                 % (mode, priv_part, ", ".join(found), ", ".join(fw_rules), int(hb_age), detail))
     else:
-        segment("Tray", "FAIL", "%s (found tasks: %s)%s"
-                % ("; ".join(problems), ", ".join(found), detail))
+        segment("Tray", "FAIL", "%d problem(s) found%s\n  - %s"
+                % (len(problems), detail, "\n  - ".join(problems)))
 
 
 def check_kernels(session, warn_above):
@@ -846,11 +874,7 @@ def check_kernels(session, warn_above):
     count = len(kernels)
     if count > warn_above:
         segment("Kernels", "FAIL",
-                "%d kernels on server (above warn level %d); clean up with: "
-                "python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi"
-                " (or py if python is not on PATH)"
-                "  (preview first with --dry-run)"
-                % (count, warn_above))
+                "%d kernels are open, more than the limit of %d" % (count, warn_above))
     else:
         segment("Kernels", "PASS", "%d kernel(s) on server" % count)
 
@@ -887,8 +911,7 @@ def check_agy():
             pass
     if not exe:
         segment("agy CLI", "SKIP",
-                "agy not installed; optional dispatch channel disabled "
-                "(install Antigravity CLI and re-run call-init to enable)")
+                "agy is not installed. It is optional; the bridge does not need it")
         return
     try:
         proc = _run_headless(
@@ -902,9 +925,7 @@ def check_agy():
         segment("agy CLI", "PASS", "agy found at %s and answers --help" % exe)
     else:
         segment("agy CLI", "FAIL",
-                "agy found but --help did not succeed (if login expired, "
-                "re-login via agy login --no-browser or interactively on the PC - "
-                "see docs/google/accounts.md)")
+                "agy is installed but does not answer")
 
 
 def main():
@@ -943,7 +964,7 @@ def main():
     if "FAIL" in RESULTS.values():
         if skipped:
             print("Skipped segment(s): %s" % ", ".join(skipped))
-        print("Result: FAIL - fix the failing segment(s) above.")
+        print("Result: FAIL - follow the next step under the first [FAIL] above, then run this again.")
         sys.exit(1)
     if skipped:
         print("Result: PASS (with skipped segment(s): %s) - not every segment ran."

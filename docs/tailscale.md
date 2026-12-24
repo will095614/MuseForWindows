@@ -48,9 +48,9 @@ If the tunnel is down, the PC is simply unreachable. Never open Jupyter to the h
 
 Jupyter listens only on the address it started with, so changing a setting alone is not enough.
 
-1. Get the new address with `tailscale ip -4`.
-2. Update `host` in both `jupyter/config.json` copies: the PC's and Muse's.
-3. Ask the user to choose **Restart Jupyter** in Tray.
+1. Ask the user to choose **Restart Jupyter** in Tray, so it uses the new address.
+2. Ask them to run [`scripts/pair.ps1`](install-steps.md#step-9-pair-with-muse) again. It finds the new address and corrects the PC's copy.
+3. On your side, change only `host` in your `config.json`, or import the new file with `--replace`.
 4. Run `scripts/check-all`.
 
 ## Connected but still not reachable
