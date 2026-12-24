@@ -1976,6 +1976,8 @@ namespace MuseBridgeTray
 
     static class CommandLog
     {
+        // Private to this account; made by muse_command_log.py --install.
+        public const string FolderName = "command-log";
         public const string FileName = "muse-commands.log";
 
         public static List<CommandEntry> Load(string dir)
@@ -2418,7 +2420,7 @@ namespace MuseBridgeTray
                 lastState = "sandboxelevated";
                 lastText = "ERROR: sandbox mode running elevated; Jupyter blocked";
                 ShowBalloon("MuseBridge - Sandbox Error",
-                    "Mode is sandbox but Tray is running elevated. Jupyter was not started.", 6000);
+                    "Tray was started as administrator, which sandbox mode does not allow. Exit Tray and start RunLocalMuse.bat normally.", 6000);
                 uiMarshaler.BeginInvoke(new Action(delegate { ShowSandboxElevationDialog(); }));
                 return;
             }
@@ -2793,7 +2795,7 @@ namespace MuseBridgeTray
                 catch (Exception ex)
                 {
                     Core.Log(LogFile, "RestartTailscaleService error: " + ex.Message);
-                    ShowBalloon("MuseBridge", "Failed to restart Tailscale service: " + ex.Message, 5000);
+                    ShowBalloon("MuseBridge", "Tailscale could not be restarted. Open Tailscale from the Start menu. (" + ex.Message + ")", 5000);
                 }
                 finally
                 {
@@ -2872,7 +2874,7 @@ namespace MuseBridgeTray
             {
                 if (commandLog == null || commandLog.IsDisposed)
                 {
-                    commandLog = new CommandLogForm(Core.BaseDir);
+                    commandLog = new CommandLogForm(Path.Combine(Core.BaseDir, CommandLog.FolderName));
                     commandLog.Icon = iconGreen;
                     commandLog.Show();
                 }
@@ -2903,7 +2905,7 @@ namespace MuseBridgeTray
                 if (string.IsNullOrEmpty(host))
                 {
                     tray.BalloonTipTitle = "MuseBridge";
-                    tray.BalloonTipText = "Tailscale is not connected yet; cannot get an address to open JupyterLab.";
+                    tray.BalloonTipText = "JupyterLab cannot be opened, because Tailscale is not connected. Open Tailscale and sign in.";
                     tray.ShowBalloonTip(5000);
                     return;
                 }
@@ -3018,11 +3020,11 @@ namespace MuseBridgeTray
             if (Core.NowSec() - runningSinceSec > 300) crashCount = 0;
         }
 
-        // User-facing conflict text: names the remedy (netstat -ano) so the
-        // user can find the process holding the port.
+        // The tray tooltip shows at most 63 characters, so status texts say
+        // what is wrong and what to do; tray.log has the detail.
         string ConflictText()
         {
-            return "Port " + Core.Port + " in use by another app; check PID with netstat -ano";
+            return "Port " + Core.Port + " is used by another app. Close it, then Restart Jupyter";
         }
 
         void OnHealthRestart(int ownerPid, bool ownerIsJupyter)
@@ -3051,14 +3053,14 @@ namespace MuseBridgeTray
                 blockedAtSec = now;
                 Core.RecordFailure("health-restart");
                 Core.Log(LogFile, "Auto-start blocked after 3 quick failures, retry in 10 min");
-                SetState("crashed", "Jupyter failed to start repeatedly; auto-retrying in 10 min", true);
+                SetState("crashed", "Jupyter keeps stopping. Trying again in 10 minutes", true);
                 Thread tk = new Thread((ThreadStart)delegate { KillJupyter(); });
                 tk.IsBackground = true; tk.Start();
                 return;
             }
             Core.Log(LogFile, "Jupyter unresponsive, restarting it");
             starting = true;
-            SetState("starting", "Jupyter unresponsive, restarting", true);
+            SetState("starting", "Jupyter stopped answering. Restarting it", true);
             Thread tr = new Thread((ThreadStart)delegate
             {
                 KillJupyter();
@@ -3128,7 +3130,7 @@ namespace MuseBridgeTray
             // minute in case Tailscale comes back.
             if (bindFailed)
             {
-                SetState("bindfailed", "Cannot get Tailscale address; Jupyter not started", true);
+                SetState("bindfailed", "Tailscale is not connected. Open Tailscale and sign in", true);
                 if (Core.NowSec() - lastBindRetrySec > 60)
                 {
                     lastBindRetrySec = Core.NowSec();
@@ -3142,7 +3144,7 @@ namespace MuseBridgeTray
             // user restarts Jupyter from the tray menu.
             if (Core.NeedsAttention())
             {
-                SetState("attention", "Needs attention: 24h auto-restart limit reached; check logs", true);
+                SetState("attention", "Needs attention: right-click and choose Restart Jupyter", true);
                 return;
             }
 
@@ -3154,7 +3156,7 @@ namespace MuseBridgeTray
 
             if (autoStartBlocked)
             {
-                SetState("crashed", "Jupyter failed to start repeatedly; auto-retrying in 10 min", false);
+                SetState("crashed", "Jupyter keeps stopping. Trying again in 10 minutes", false);
                 return;
             }
 
@@ -3187,14 +3189,14 @@ namespace MuseBridgeTray
                     blockedAtSec = Core.NowSec();
                     Core.RecordFailure("crash");
                     Core.Log(LogFile, "Auto-start blocked after 3 quick failures, retry in 10 min");
-                    SetState("crashed", "Jupyter failed to start repeatedly; auto-retrying in 10 min", true);
+                    SetState("crashed", "Jupyter keeps stopping. Trying again in 10 minutes", true);
                     return;
                 }
             }
 
             if (autoStartBlocked)
             {
-                SetState("crashed", "Jupyter failed to start repeatedly; auto-retrying in 10 min", false);
+                SetState("crashed", "Jupyter keeps stopping. Trying again in 10 minutes", false);
                 return;
             }
 

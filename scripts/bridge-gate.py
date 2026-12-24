@@ -102,6 +102,13 @@ def running_tasks(procs):
     for p in procs:
         name = (p.get("name") or "").lower()
         cmd = p.get("command") or ""
+        if name in ("powershell.exe", "pwsh.exe", "agy.exe") and not cmd:
+            # Windows hides this from a window with fewer rights. Not
+            # knowing must not look the same as "nothing is running".
+            raise RuntimeError(
+                "process %s (%s) belongs to a higher-rights session and could not be "
+                "inspected; run this check from a kernel or an administrator window"
+                % (p["pid"], name))
         # Match the program, not only the text: a search or an editor can
         # have these words in its command line too.
         if name in ("powershell.exe", "pwsh.exe") and re.search(
@@ -124,7 +131,7 @@ def recorded_tasks():
     tasks = []
     for name in ("muse-commands.log.1", "muse-commands.log"):
         try:
-            with open(os.path.join(TRAY_DIR, name), encoding="utf-8", errors="replace") as f:
+            with open(os.path.join(TRAY_DIR, "command-log", name), encoding="utf-8", errors="replace") as f:
                 for line in f:
                     if '"nowait"' in line:
                         try:

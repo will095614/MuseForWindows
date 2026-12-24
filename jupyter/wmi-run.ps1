@@ -133,6 +133,9 @@ function Protect-CommandForStatus([string]$Text) {
     # secret/auth/credential names.
     if (-not $Text) { return $Text }
     $masked = $Text
+    $masked = $masked -replace '(://[^\s/:@"'']{1,200}:)[^\s/@"'']{1,200}(@)', '$1***$2'
+    $masked = $masked -replace '\b(?:gh[opsur]_[A-Za-z0-9]{20,255}|github_pat_\w{20,255}|sk-[A-Za-z0-9_-]{16,255}|AIza[A-Za-z0-9_-]{30,255}|xox[abprs]-[A-Za-z0-9-]{10,255}|AKIA[A-Z0-9]{16}|tskey-[A-Za-z0-9-]{10,255})', '***'
+    $masked = $masked -replace '(?i)((?:api[-_]?key|token|password|passwd|pwd|secret|credentials?)\w{0,40}["'']\s{0,5}\]?\s{0,5}[=:]\s{0,5})("[^"]*"|''[^'']*''|[^\s"''&|;>]+)', '$1***'
     $masked = $masked -replace '(?i)((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}', '$1***'
     $masked = $masked -replace '(?i)((?:--?|\b[A-Z0-9_]*_?)(?:api[-_]?key|access[-_]?token|auth[-_]?token|token|password|passwd|secret|credential|authorization)\s*[=:]\s*)(?!(?:Bearer|Basic)\s+\*\*\*)("[^"]*"|''[^'']*''|[^\s"''&|;>]+)', '$1***'
     $masked = $masked -replace '(?i)(--?(?:api[-_]?key|access[-_]?token|auth[-_]?token|token|password|passwd|secret|credential)\s+)("[^"]*"|''[^'']*''|[^\s"''&|;>]+)', '$1***'
@@ -150,7 +153,9 @@ function Write-CommandLog([System.Collections.IDictionary]$Entry) {
     # The record shown by "View command log" in Tray. Same format as
     # muse_command_log.py. It must never stop the task, so faults are ignored.
     try {
-        $dir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\MuseBridge\Tray'))
+        # Off means off: --remove deletes this settings file.
+        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\jupyter-env\etc\ipython\ipython_kernel_config.py'))) { return }
+        $dir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\MuseBridge\Tray\command-log'))
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
         $line = [ordered]@{ v = 1; t = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
         foreach ($k in $Entry.Keys) { $line[$k] = $Entry[$k] }

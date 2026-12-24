@@ -8,8 +8,8 @@ the record.
 
     <jupyter-env python> muse_command_log.py --install | --remove | --status
 
-Each command writes two lines of JSON to MuseBridge\\Tray\\muse-commands.log:
-one when it starts and one when it ends. So a command that crashes the
+Each command writes two lines of JSON to muse-commands.log in
+MuseBridge\\Tray\\command-log: one when it starts and one when it ends. So a command that crashes the
 kernel is still there, with no end.
 
 What it does not do:
@@ -20,7 +20,11 @@ What it does not do:
 - It is a record for looking things up, not proof. Code in a kernel runs as
   the same user and could change the file.
 
-Recording must never break the user's code, so every fault here is ignored.
+Commands can be private, so --install makes the folder readable only by this
+account, Administrators, and SYSTEM. Without that folder nothing is recorded.
+
+Recording must never break the user's code, so every fault while recording is
+ignored.
 """
 import argparse
 import datetime
@@ -29,6 +33,7 @@ import itertools
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -38,7 +43,7 @@ MAX_CODE_CHARS = 20000            # per command
 _MASK_INPUT_CHARS = 60000
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOG_DIR = os.path.join(_ROOT, "MuseBridge", "Tray")
+LOG_DIR = os.path.join(_ROOT, "MuseBridge", "Tray", "command-log")
 
 # ---------- Hiding secrets ----------
 
@@ -266,6 +271,24 @@ def installed():
     return text == _CONFIG
 
 
+def _make_private_folder():
+    """Create the log folder and keep other accounts out. Raises on failure."""
+    os.makedirs(LOG_DIR, exist_ok=True)
+
+    def run_headless(*cmd):
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                              stdin=subprocess.DEVNULL, timeout=30,
+                              creationflags=subprocess.CREATE_NO_WINDOW)
+
+    me = re.search(r"S-1-[0-9-]+", run_headless("whoami.exe", "/user", "/fo", "csv", "/nh").stdout)
+    if not me:
+        raise OSError("could not find out which account this is")
+    done = run_headless("icacls.exe", LOG_DIR, "/inheritance:r", "/grant:r",
+                        *["*%s:(OI)(CI)F" % sid for sid in (me.group(0), "S-1-5-18", "S-1-5-32-544")])
+    if done.returncode != 0:
+        raise OSError("icacls: %s" % (done.stderr or done.stdout).strip()[-200:])
+
+
 def main():
     parser = argparse.ArgumentParser(description="Turn the command record on or off.")
     action = parser.add_mutually_exclusive_group(required=True)
@@ -298,6 +321,14 @@ def main():
             os.remove(path)
         print("Command record: off. New kernels are not recorded. The existing record was kept.")
         return
+    try:
+        _make_private_folder()
+    except (OSError, subprocess.SubprocessError) as e:
+        print("ERROR: The folder for the record could not be made private.\n"
+              "  What it means: the command record was not turned on. The bridge is not affected.\n"
+              "  Next step: run this again in an administrator PowerShell.\n"
+              "  Detail: %s" % e)
+        sys.exit(1)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(_CONFIG)

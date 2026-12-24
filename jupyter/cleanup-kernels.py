@@ -49,7 +49,7 @@ def _in_use(kernel, now=None):
 
 
 def plan(kernels, mine, also=()):
-    """Split into (delete, own kernels in use, not Muse's)."""
+    """Split into (delete, in use so kept, not Muse's)."""
     delete, in_use, others = [], [], []
     for k in kernels:
         kid = k.get("id")
@@ -109,7 +109,7 @@ def main():
         sys.exit(1)
     delete, in_use, others = plan(kernels, mine, set(args.also))
 
-    print("%d kernel(s) on the PC: %d to delete, %d of Muse's still in use, %d not Muse's."
+    print("%d kernel(s) on the PC: %d to delete, %d in use and kept, %d not Muse's."
           % (len(kernels), len(delete), len(in_use), len(others)))
     _show("DELETE", delete)
     _show("IN USE", in_use)
@@ -118,6 +118,11 @@ def main():
         print("Kernels that are not Muse's are never deleted here. If they are piling up, "
               "show the list to the user and let them decide. Restart Jupyter in the Tray "
               "menu clears every kernel, and stops any work running in them.")
+
+    kept = [k["id"] for k in in_use if k["id"] in args.also]
+    if kept:
+        print("Named with --also but in use, or started in the last %d minutes, so kept: %s"
+              % (_STARTING_MINUTES, ", ".join(kept)))
 
     if args.dry_run:
         print("Preview only. Nothing was deleted.")

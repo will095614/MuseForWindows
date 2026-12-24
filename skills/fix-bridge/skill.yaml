@@ -1,5 +1,5 @@
 name: "fix-bridge"
 title: "Fix Bridge"
-description: "Use when: Muse cannot connect to the PC, Tray is yellow or red, or the user asks for a health check. Do not use for: a first install, updates, or giving tasks to another AI. Finds the first broken part (Tailscale, Jupyter, Tray, kernels), repairs only that part, and proves it works from both ends."
+description: "Use when: Muse cannot reach the user's PC, or the user says things like \"fix my connection\", \"why is the icon yellow or red\", \"it worked yesterday\", or \"check that everything is healthy\". Also use it when a sign-in to the PC fails in the middle of other work. Do not use for: a first install, updates, or giving tasks to another AI. Finds the first broken part (Tailscale, Jupyter, Tray, kernels), repairs only that part, and proves it works from both ends."
 category: "Work and knowledge"
 include_in_prompt: true

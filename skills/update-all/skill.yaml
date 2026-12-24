@@ -1,5 +1,5 @@
 name: "update-all"
 title: "Update All"
-description: "Use when: the user asks to update an existing install or whether it is current. Do not use for: a first install or a broken bridge. Compares the repo with the PC and Muse's workspace, gets a yes, backs up, updates without overwriting settings or passwords, checks the result, and restores the backup if it fails."
+description: "Use when: the user asks to update an existing install, pastes the repo link again, or asks \"am I on the latest version?\" or \"how do I get the new feature?\". Do not use for: a first install or a broken bridge. Compares the repo with the PC and Muse's workspace, gets a yes, backs up, updates without overwriting settings or passwords, checks the result, and restores the backup if it fails."
 category: "Work and knowledge"
 include_in_prompt: true

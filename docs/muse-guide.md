@@ -18,8 +18,9 @@ Read only the row that matches. Open a second document only when the first one s
 | A web page opened | [browser.md](browser.md) |
 | Tray, Jupyter, or Tailscale explained | [tray.md](tray.md), [jupyter.md](jupyter.md), [tailscale.md](tailscale.md) |
 | agy, web Gemini, or AI Studio, by name | [google/routing.md](google/routing.md) |
+| Deep research, research charts, or web page design | [google/optional-skills.md](google/optional-skills.md) |
 
-Do not read anything under `docs/google/` unless the user asks for one of those channels. Before you call something in this project a mistake, check [design.md](design.md): it may be deliberate.
+Do not read anything under `docs/google/` unless one of the last two rows matches. Before you call something in this project a mistake, check [design.md](design.md): it may be deliberate.
 
 ## Reporting
 

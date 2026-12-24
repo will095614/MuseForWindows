@@ -33,7 +33,7 @@ If nothing differs, say it is current and stop.
 
 Copy what you are about to change to a new folder **outside** the install, such as `<MuseForWindows>-backup-<YYYYMMDD-HHMMSS>`. Always include the Tray settings, `jupyter\config.json`, and `RunLocalMuse.bat`, and include `MuseBridgeTray.exe` if you will rebuild it. Skip `jupyter-env` unless you will rebuild it. Back up the files you will change in Muse's workspace too. Never put a password file in a shared or synced folder.
 
-Then run the [safety check](../../docs/bridge-changes.md#check-first) with that folder. Go on only if it says `GO`.
+Then run the [safety check](../../docs/bridge-changes.md#check-first) with that folder. Go on only if it says `GO`. An install from before this check existed does not have the script: confirm the same three things yourself (healthy bridge, matching backup, no work in progress).
 
 ## 4. Update
 
@@ -48,7 +48,7 @@ Then run the [safety check](../../docs/bridge-changes.md#check-first) with that 
   - *Remote:* compile to `MuseBridgeTray.new.exe` first. Only if that works, start a separate hidden script that [pauses the watchdog](../../docs/bridge-changes.md#pause-the-watchdog), stops only Tray, swaps the file, puts the old one back if anything fails, removes the pause file, and starts `MuseBridge-Login`. Do not run `tailscale down`.
 - **Tasks or firewall rules,** if their definitions changed. This needs administrator rights and must match the recorded mode.
 - **`RunLocalMuse.bat`,** if Step 8 changed. Write it as UTF-8 **without** a BOM and with Windows line endings, as Step 8 shows. `Set-Content -Encoding utf8` adds a BOM and breaks it.
-- **Command log:** if `muse_command_log.py --status` says off, run it with `--install` ([details](../../docs/tray.md#command-log)). An install from before this feature also needs Tray rebuilt and Jupyter restarted. Tell the user their commands will now be recorded on their own PC, and leave it off if they do not want it.
+- **Command log:** if `muse_command_log.py --status` says off, run it with `--install` ([details](../../docs/tray.md#command-log)). An install from before this feature also needs Tray rebuilt to show the menu item. Tell the user their commands will now be recorded on their own PC, and leave it off if they do not want it.
 - **Python environment:** otherwise leave it alone unless its requirements changed.
 
 **Do not "fix" the design.** Anything in [design.md](../../docs/design.md) is intended. If your comparison suggests undoing one, report it and leave it.

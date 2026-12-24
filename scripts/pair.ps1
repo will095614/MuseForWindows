@@ -69,8 +69,8 @@ Write-Host 'Pairing this PC with Muse'
 Write-Host ''
 
 # --- What has to be there already ------------------------------------------
-if (-not (Test-Path -LiteralPath $TrayDir -PathType Container)) {
-    Stop-Pairing 'Tray is not installed yet.' 'Finish Step 5 of docs\install-steps.md, then run this again.' "$TrayDir not found"
+if (-not (Test-Path -LiteralPath (Join-Path $TrayDir 'MuseBridgeTray.settings.json') -PathType Leaf)) {
+    Stop-Pairing 'Tray is not installed yet.' 'Finish Step 5 of docs\install-steps.md, then run this again.' "no settings file in $TrayDir"
 }
 if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
     Stop-Pairing 'The Python environment is not ready yet.' 'Finish Step 3 of docs\install-steps.md, then run this again.' "$Python not found"

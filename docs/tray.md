@@ -44,8 +44,8 @@ A window that lists every command run on this PC through Jupyter, newest first: 
 - **Not recorded:** output, and files read or written directly through Jupyter's file API.
 - **Secrets:** values that look like passwords or keys are replaced with `***`. This cannot catch every secret, so never put one in a command.
 - **Not proof:** Muse can write to this file, so it is for looking things up. It is not protected against tampering.
-- **Where:** `muse-commands.log` in the Tray folder. At 5 MB it becomes `muse-commands.log.1`, which replaces the older one. It never leaves the PC.
-- **On or off:** with the Python in `jupyter-env`, run `jupyter\muse_command_log.py` with `--status`, `--install`, or `--remove`. It applies to new kernels.
+- **Where:** `muse-commands.log` in `<MuseForWindows>\MuseBridge\Tray\command-log\`. Only the user's account, Administrators, and SYSTEM can open that folder. At 5 MB the file becomes `muse-commands.log.1`, which replaces the older one. It never leaves the PC.
+- **On or off:** with the Python in `jupyter-env`, run `jupyter\muse_command_log.py` with `--status`, `--install`, or `--remove`. Turning it off applies to new kernels and long tasks, and keeps what was recorded.
 
 ## Exit
 

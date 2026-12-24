@@ -19,6 +19,8 @@ Send a task to a channel only when the user chose it. Do not suggest one, do not
 
 Each channel has its own quota. Never move a task to another channel without asking.
 
+For deep research, research charts, or web page design with Google's own skills, see [optional-skills.md](optional-skills.md).
+
 ## Models come from `models.md`
 
 No document in this project lists models, levels, or a strength order, for any channel. They change too often. `call-init` looks at each platform, and writes what it finds to `models.md` in Muse's cloud workspace, next to `config.json`. That file is the only source.
