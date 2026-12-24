@@ -760,10 +760,10 @@ try {
     } elseif ($LASTEXITCODE -eq 0 -and $helpOut) {
         Write-Segment 'agy CLI' 'PASS' "agy found at $agyExe and answers --help"
     } else {
-        Write-Segment 'agy CLI' 'FAIL' 'agy found but --help did not succeed (if login expired, re-login via agy login --no-browser or interactively on the PC - see docs/call-agy.md)'
+        Write-Segment 'agy CLI' 'FAIL' 'agy found but --help did not succeed (if login expired, re-login via agy login --no-browser or interactively on the PC - see docs/google/accounts.md)'
     }
 } catch {
-    Write-Segment 'agy CLI' 'FAIL' "agy check failed: $_ (if login expired, re-login via agy login --no-browser or interactively on the PC - see docs/call-agy.md)"
+    Write-Segment 'agy CLI' 'FAIL' "agy check failed: $_ (if login expired, re-login via agy login --no-browser or interactively on the PC - see docs/google/accounts.md)"
 }
 
 # --- Summary --------------------------------------------------------------

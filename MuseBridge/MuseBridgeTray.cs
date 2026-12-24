@@ -441,7 +441,7 @@ namespace MuseBridgeTray
         // SandboxDir (default <MuseForWindows>\workspace). RootDir only
         // limits Jupyter's file browser / Contents API; kernel code still
         // runs as the signed-in user and can read and write that user's
-        // files, so sandbox is not a filesystem jail (see docs/setup-muse-local.md).
+        // files, so sandbox is not a filesystem jail (see docs/bridge-changes.md).
         // Missing file / missing keys fall back to the defaults below, so the
         // tray also runs standalone. No personal path is compiled in.
         public static readonly string BaseDir = InitBaseDir();

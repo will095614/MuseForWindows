@@ -1,5 +1,5 @@
 name: "call-ai-studio"
 title: "Call AI Studio"
-description: "Use when: pure text conversation with no local files. Do not use for: app building or tasks needing PC files. Dispatch text-only chat tasks to AI Studio Playground: read cloud-workspace models.md to verify AI Studio is enabled, check recorded billing mode (subscription quota with No API key selected, own API key, or paid project) and available non-Flash chat models, ask for model and per-model thinking level from models.md (skip asking if already specified), open Playground and verify account/billing mode/Run-settings match models.md, conditionally set System instructions (write chat-only default only if empty; ask before overwriting custom content), send the task, use a 5-minute built-in check loop for long tasks, and verify completion."
+description: "Use when: the user asks for AI Studio, for a text conversation without files. Do not use for: building apps, images, or tasks that need PC files. Asks for model and level from models.md, checks the billing mode and System instructions, sends once, checks every 5 minutes, and returns the complete reply."
 category: "Work and knowledge"
 include_in_prompt: true

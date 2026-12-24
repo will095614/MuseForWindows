@@ -904,7 +904,7 @@ def check_agy():
         segment("agy CLI", "FAIL",
                 "agy found but --help did not succeed (if login expired, "
                 "re-login via agy login --no-browser or interactively on the PC - "
-                "see docs/call-agy.md)")
+                "see docs/google/accounts.md)")
 
 
 def main():

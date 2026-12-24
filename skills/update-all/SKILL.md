@@ -1,94 +1,77 @@
-# update-all — Update the Local Install to the Latest Repo
+# update-all: Bring an Install Up to Date
 
-## When to use
+> **Covers:** comparing an existing install with the latest repo, backing it up, updating it, checking it, and undoing it.
+> **Does not cover:** a first install ([setup-muse-local.md](../../docs/setup-muse-local.md)), a broken bridge ([fix-bridge](../fix-bridge/SKILL.md) first), or the rules for touching the bridge ([bridge-changes.md](../../docs/bridge-changes.md)).
+> **Read when:** the user asks to update, or whether the install is current.
 
-Use this when the user asks to update MuseForWindows to the latest version, check whether the repo has changed, or bring an existing local install in line with the current repo ("update everything", "sync to the latest", "is my install current?"). For first-time or new-PC setup, follow `docs/setup-muse-local.md` (Part 1) + `docs/install-steps.md` instead. For a broken connection, use `fix-bridge` first; updating on top of a broken bridge hides the real fault.
+**Tell the user:** what is different now and what that changes for them, anything they must decide or do, and where the backup is. Do not list things that did not change.
 
-Every update is different, so this skill is a **general sequence with a fixed overwrite standard**, not a list of files to copy. Work through the stages in order, decide from evidence what this particular update touches, wait for user confirmation before applying changes, and never skip the backup or verification stages.
+Every update is different. Follow the five stages in order and let the evidence decide what to touch.
 
-## Reporting to the user (plain language, always)
+## 1. See what is new
 
-Every user-facing report in this skill — the pre-update summary (Stages 1-2), progress notes, and the final report (Stage 4) — must explain in plain language what this update actually changes and what it means for the user. Talk like a person, not a changelog dump:
+1. **Git install:** run `git -c safe.directory=<install-root> fetch` hidden, then compare with `origin/master` (`git log --oneline`, `git diff --stat`). **ZIP install:** there is no recorded version, so compare the files with a fresh copy of `master`.
+2. Group the changes: documents and skills, Tray, scripts, Jupyter helpers, install steps, launcher.
 
-- **Lead with what changed and why it matters**: for each change, say what is different now and what effect it has on the user's setup or daily use (for example "sandbox mode now refuses to start if Tray was launched as administrator, so the sandbox boundary cannot be silently bypassed"), not just which files moved.
-- **No programming jargon unless the user asks for more detail.** By default, do not mention commit hashes, filenames, file counts, diff stats, check segment counts, or PASS/FAIL tallies at all — just say in plain words what changed, what it means, and whether everything worked. Only when the user explicitly asks for more detail may those technical specifics be added, and even then they support the plain-language explanation rather than replacing it.
-- **Never cite the rules behind your actions.** These instructions are backend guidance to follow strictly, not a script to recite: do not say you did something "because/per/according to" a named rule, skill, or doc section, and do not explain which rule required a step. Just state the result and its effect. Only if the user asks why/how or asks about the rules themselves do you explain further.
-- **Plain does not mean terse.** Give the complete picture in plain words -- the result, what it means for the user, and the next step -- without programming jargon or citing rules. Explain the underlying reason only when the user follows up asking why; until then, state the outcome and what happens next, and expand on request.
-- **Do not pad with unchanged things.** If an area did not change, do not list it as if it were part of the update; a short "nothing else changed" is enough. "Already current" reports likewise just say so plainly (evidence only if the user asks for detail).
-- **Call out anything needing the user's attention or decision separately and clearly**: new choices to make, settings whose meaning changed, steps only the user can do at the PC, behavior they will notice, or risks to be aware of. Do not bury these inside the general change list.
-- Use the user's language, avoid unexplained jargon, and when a technical term is unavoidable, explain it in the same sentence.
+## 2. Compare everything, not only the changes
 
-## Inputs
+New commits do not show what has drifted on this PC. Compare the repo with both the PC and Muse's cloud workspace.
 
-- The local install root (default `C:\MuseForWindows`, or `%USERPROFILE%\MuseForWindows`), Muse's cloud-workspace copy (`driver.py`/`kernel.py`/docs/skills), and whether the bridge is currently reachable.
-- The repo source: the GitHub repo (`https://github.com/will095614/MuseForWindows`) or a local clone the user points to.
-- The user's customizations, if known: `Mode`, `SandboxDir`, `RootDir`, `Port`, `HasBootTask`, `TailscaleExe`, other `MuseBridgeTray.settings.json` keys, narrowed Jupyter root, extra accounts recorded in `models.md`.
+- **Documents and skills:** same text, with no leftovers from removed files.
+- **Scripts and helpers:** `scripts/*` and `jupyter/*` on the PC, and Muse's own copies of `driver.py`, `kernel.py`, `cleanup-kernels.py`, and `check-all.py`.
+- **Tray:** compare the content of `MuseBridgeTray.cs`, not its date, and see whether the program is older than its source.
+- **`RunLocalMuse.bat`:** compare with [Step 8](../../docs/install-steps.md#step-8-create-runlocalmusebat-in-the-museforwindows-folder), which is its only source.
+- **Windows itself:** tasks and their settings and run level, firewall rules, the Python environment and its kernel, and the keys in the Tray settings. A change in a document can require a change here even when no script changed.
+- **`models.md` and `config.json`:** the user's own records. Never replace them. If the format is out of date, offer to run `call-init` again.
+- **Old files:** Desktop launchers, `MuseBridge.lnk` in Startup, and documents the repo no longer has. List them; delete only with a yes.
 
-## Required procedure
+If nothing differs, say it is current and stop.
 
-### 1. Check the latest repo state (commits first)
+**Tell the user what will change and wait for a yes.** Stop and ask if anything is unclear, if they edited a project file, if the git history has split, or if there are files you do not recognise.
 
-1. Fetch the remote state without touching the install: in a git clone run `git -c safe.directory=<install-root> fetch` headless (passing `safe.directory` avoids dubious-ownership failures on Administrator-owned folders like `C:\MuseForWindows`), or on a ZIP install compare the remote `master` HEAD with the installed files. If the install has no recorded commit (ZIP install), treat its version as unknown and rely on stage 2.
-2. List what changed since the installed version: commit subjects plus a diff summary (`git log --oneline <old>..origin/master`, `git diff --stat <old>..origin/master`). Group the changes by area (docs/skills, Tray source, scripts, jupyter helpers, install steps, launcher) and tell the user in plain language what this update contains and what it means for them before applying anything (see "Reporting to the user" above); do not recite commit subjects, hashes, or diff stats unless the user asks for more detail.
-3. If there are no new commits and stage 2 finds no drift (on both PC and cloud workspace), report "already current" plainly (evidence only if the user asks for detail) and stop. Do not re-copy identical files to look busy.
+## 3. Back up
 
-### 2. Broad sweep (not only the diff)
+First complete [Check first](../../docs/bridge-changes.md#check-first).
 
-The diff shows what changed upstream; it does not show local drift. Sweep the whole surface and compare repo against both the PC install and Muse's cloud workspace:
+Copy what you are about to change to a new folder **outside** the install, such as `<MuseForWindows>-backup-<YYYYMMDD-HHMMSS>`. Always include the Tray settings, `jupyter\config.json`, and `RunLocalMuse.bat`, and include `MuseBridgeTray.exe` if you will rebuild it. Skip `jupyter-env` unless you will rebuild it. Back up the files you will change in Muse's workspace too. Never put a password file in a shared or synced folder.
 
-- **All docs and skills** (`README.md`, `docs/*`, `skills/*/SKILL.md` + `skill.yaml`): rules, procedures, skill count, and cross-references in the install copy match the repo; no stale skill names or removed procedures left behind.
-- **Scripts and helpers** (`scripts/*`, `jupyter/*` on the PC AND Muse's cloud-workspace copies of `jupyter/driver.py`, `jupyter/kernel.py`, `jupyter/cleanup-kernels.py`, `scripts/check-all.py`): file-for-file match, except user-local files that must never be overwritten (stage 3).
-- **Tray and launcher** (`MuseBridge/MuseBridgeTray.cs`, `MuseBridge/MuseBridge-Tutorial.html`, `RunLocalMuse.bat` at the install root): compare source content/hash against the repo (not file mtime alone, which resets on clone/extract; note if `MuseBridgeTray.exe` predates `MuseBridgeTray.cs` when no commit hash is recorded). Compare installed `RunLocalMuse.bat` against the canonical script in Step 8 of `docs/install-steps.md`. Also check for legacy Desktop launchers (`Start MuseBridge.bat` or the legacy Chinese-named Desktop bat from earlier installs) or Startup `MuseBridge.lnk` and flag them for user-approved removal.
-- **Machine state the files imply**: scheduled tasks (`MuseBridge-Login/Boot/Watchdog` and their `-Settings`/principals, including `RunLevel` matching the recorded `Mode`), firewall rules (existence + enabled), venv location and native kernelspec, settings keys (`Mode`, `SandboxDir`, `RootDir`, `Port`, `HasBootTask`, `UserProfile`). A doc change can require a machine change even when no script changed; list every such item explicitly.
-- **Cloud-workspace state**: `models.md` and `config.json` next to `driver.py` still match the current procedure (for example new fields a skill now expects such as `agy --version`, account labels, billing mode, or Run-settings defaults). `models.md` content is the user's recorded inventory—keep it; only flag format drift and offer to re-run `call-init`.
+No backup, no update.
 
-Report the sweep result in plain language (see "Reporting to the user" above): what will change (on PC and in cloud workspace) and what effect each change has for the user, whether Tray/tasks/firewall/`RunLocalMuse.bat` need updates, and anything ambiguous or needing the user's decision, called out separately. Do not pad the list with areas that are already current. **Wait for the user's confirmation before applying Stage 3** (and stop on any ambiguous item or conflict per Stage 5).
+## 4. Update
 
-### 3. Back up, then apply to the local install (and cloud workspace)
+**Never overwrite what belongs to the user:** the Tray settings, both `config.json` files, password files, `models.md`, logs, `workspace\`, and anything they added. If a new setting exists, [add only that key](../../docs/bridge-changes.md#change-settings-without-losing-any). Never change the mode or a task's run level.
 
-**Overwrite standard (applies to every update, whatever it contains):**
+**Replace project files whole.** On a clean git install, use `git -c safe.directory=<install-root> pull --ff-only`. Otherwise copy from a verified download. Do not blend old and new text, and never use `git restore` or `git reset --hard` to force it.
 
-- **Back up first.** Copy the current install's changed areas to a timestamped backup folder outside the install root (for example `<MuseForWindows>-backup-<YYYYMMDD-HHMMSS>`), including `MuseBridge\Tray\MuseBridgeTray.settings.json`, `MuseBridge\Tray\MuseBridgeTray.exe` (when rebuilding Tray), `jupyter\config.json`, and the current `RunLocalMuse.bat`. Skip backing up `jupyter-env` unless the venv itself is being rebuilt (it is large and regenerated by Step 3). Keep `jupyter-password.txt` private—never copy password files into a synced, shared, or repo folder. If updating Muse's cloud-workspace repo files (`driver.py`, `kernel.py`, etc.), back those up in the cloud workspace too (never overwriting cloud `config.json`, `jupyter-password.txt`, or `models.md`). Tell the user where the backup is. No backup, no overwrite.
-- **Never overwrite user state:** `MuseBridgeTray.settings.json` values (`UserProfile`, `Mode`, `SandboxDir`, `RootDir`, `Port`, `HasBootTask`, `TailscaleExe`, and any other existing keys), `jupyter\config.json` (both PC and cloud copies), `jupyter-password.txt`, `models.md`, logs, `workspace/` user files, and any file the user added. When a new settings key appears upstream, read the existing JSON, merge only the new key with its default, keep every existing key, and write it back; never rewrite the whole settings file from a template. An update must never silently switch `full`/`sandbox` or reset task run levels away from the recorded mode.
-- **Replace repo-owned files wholesale** (docs, skills, scripts, jupyter helpers, Tray source, tutorial — on both the PC install and Muse's cloud workspace) with the repo version (e.g., `git -c safe.directory=<install-root> pull --ff-only` when the working tree is clean on a clone, or clean file replacement from the verified repo archive); do not hand-merge old and new text. If `git status` shows local edits to a repo-owned file, stop and ask before replacing it—never run `git restore` or `git reset --hard` to force an update.
-- **Rebuild only what changed:**
-  - **Tray (`MuseBridgeTray.exe`):** recompile only if `MuseBridgeTray.cs` changed (using all four full `/reference:` paths per Step 5 of `docs/install-steps.md`). Choose the safe rebuild path:
-    - *User at the PC (recommended):* after updating files, guide the user to exit Tray via `"Exit (stop Jupyter & Tailscale)"` (so the watchdog does not relaunch it mid-replace), run the Step 5 `csc.exe` compile command, and restart Tray via `MuseBridge-Login` or `RunLocalMuse.bat`.
-    - *Remote over the bridge (never stop Tray/Jupyter/Tailscale directly from a kernel):* first compile to a staging path (`MuseBridgeTray.new.exe`) to verify compilation succeeds before touching the running exe; then launch a standalone headless WMI script (`Win32_ProcessStartup` `ShowWindow = [uint16]0` + `-NoProfile -WindowStyle Hidden`, outer kernel call with `CREATE_NO_WINDOW`) with `try`/`finally` cleanup that writes `watchdog_pause_until.txt` (at most 15 minutes), stops only `MuseBridgeTray` (do not run `tailscale down`), swaps the staged exe into place (restoring the backup exe in `finally` if anything fails), removes `watchdog_pause_until.txt`, and restarts `MuseBridge-Login`. If the user prefers, do not remote-swap—ask them to recompile locally at the PC instead.
-  - **Scheduled tasks / firewall rules:** update only if their definitions changed (requires admin; preserve `-RunLevel` matching the recorded `Mode`—`Highest` for full, `Limited` for sandbox—and verify with `Get-ScheduledTask` / `Get-NetFirewallRule` afterward).
-  - **`RunLocalMuse.bat`:** `RunLocalMuse.bat` is not a tracked `.bat` file in git; its canonical source is Step 8 of `docs/install-steps.md`. If Step 8 changed, write `<MuseForWindows>\RunLocalMuse.bat` using **UTF-8 without BOM and CRLF line endings** (`[System.IO.File]::WriteAllText(..., New-Object System.Text.UTF8Encoding($false))`) — never `Set-Content -Encoding utf8`, which adds a BOM and breaks `@echo off`.
-  - **Python venv (`jupyter-env`):** leave alone unless Python/Jupyter requirements changed.
-- **Headless rule:** every command Muse runs on the PC during the update is strictly headless (`creationflags=subprocess.CREATE_NO_WINDOW`, PowerShell `-NoProfile -WindowStyle Hidden`, WMI launches with `ShowWindow = [uint16]0` plus `-WindowStyle Hidden`). The only visible windows are ones the user opens themselves (`RunLocalMuse.bat`, Tray menu).
-- **Do not cut the bridge you are standing on:** never stop Jupyter/Tailscale from a kernel-driven command. Anything that interrupts connectivity runs as a standalone WMI script with `try`/`finally` cleanup and a status file, per `docs/setup-muse-local.md`.
+**Rebuild only what changed:**
 
-### 4. Verify, and roll back on failure
+- **Tray,** if `MuseBridgeTray.cs` changed:
+  - *User at the PC (best):* they choose **Exit**, repeat the compile command in [Step 5](../../docs/install-steps.md#step-5-compile-tray-musebridgetrayexe-and-write-the-config-file), and start `RunLocalMuse.bat`. The compile command only; not the one that writes the settings.
+  - *Remote:* compile to `MuseBridgeTray.new.exe` first. Only if that works, start a separate hidden script that [pauses the watchdog](../../docs/bridge-changes.md#pause-the-watchdog), stops only Tray, swaps the file, puts the old one back if anything fails, removes the pause file, and starts `MuseBridge-Login`. Do not run `tailscale down`.
+- **Tasks or firewall rules,** if their definitions changed. This needs administrator rights and must match the recorded mode.
+- **`RunLocalMuse.bat`,** if Step 8 changed. Write it as UTF-8 **without** a BOM and with Windows line endings, as Step 8 shows. `Set-Content -Encoding utf8` adds a BOM and breaks it.
+- **Python environment:** leave it alone unless its requirements changed.
 
-1. Run `scripts/check-all.ps1` (or `scripts/check-all.py`) **on the Windows PC** (headless if Muse runs it—remember a remote non-Windows `check-all.py` run skips Tailscale, Tray, and agy CLI, so PC-side execution is required to verify all bridge segments): all bridge segments must report `PASS` (the optional `agy CLI` segment may report `SKIP` when agy is not installed).
-2. Run `python scripts/check-docs.py` against the updated install: all segments must report `PASS` (`Tracked artifacts` reporting `SKIP` is expected on ZIP installs with no `.git` directory).
-3. Run the key `fix-bridge` stages: remote `jupyter/driver.py` login from Muse's cloud workspace (proving updated cloud-workspace `driver.py`/`kernel.py` work over the tunnel), Tray heartbeat fresh, kernel Python is the venv Python, kernel count sane, and Stage 5 hidden-window audit clean.
-4. Spot-check the specific things this update changed (for example a new skill is readable, a changed Tray menu item exists, a new settings key took effect, or `RunLocalMuse.bat` has no BOM and CRLF).
-5. **Roll back on failure:** if verification fails while the bridge is reachable, restore the backup for the affected area (both PC and cloud workspace if touched), restart Tray/Jupyter safely, re-verify the restored state, and report exactly which stage failed and what was rolled back. If the update broke the remote bridge itself so Muse cannot reach the PC, stop immediately, tell the user the exact backup folder path, and guide them to restore it locally at the PC. Never leave a half-updated install and never report success on a failed check.
-6. On success, report in plain language first (see "Reporting to the user" above): what this update changed and what it means for the user (PC + cloud workspace), anything needing their attention or decision, and where the backup is kept (in plain words). Do not list commit hashes, filenames, or check/PASS counts unless the user asks for more detail; internally, verification evidence (`check-all`, `check-docs`, remote login, hidden-window audit) must still be gathered and must pass before reporting success. Ask before deleting the backup; default is to keep it.
+**Do not "fix" the design.** Anything in [design.md](../../docs/design.md) is intended. If your comparison suggests undoing one, report it and leave it.
 
-### 5. Safety boundaries
+## 5. Check, or undo
 
-- **Intentional design is not drift.** Cloud-browser sign-in via password card with user-assisted 2FA, no installer, no version numbers, MIT license, single-folder install, full mode (whole-`C:\` Jupyter root narrowable via `RootDir`, highest-privilege tasks, pre-login Boot) and user-chosen sandbox mode (Limited tasks, workspace root, not a filesystem jail), plaintext password handoff file, Tray Exit stopping Jupyter & Tailscale with confirmation, visible user-run `RunLocalMuse.bat` (with progress bar, no `call-init`), headless-only local execution, cloud browser by default, user decides dispatch (no difficulty judging, no compute escalation), ask account/model/tier from `models.md` before dispatch, optional `agy` and multi-account switching via `logout -> login` (no token-file backup), never auto-spend or link a paid key—an update never "fixes" these away, and a sweep finding that suggests doing so is reported, not applied.
-- **Conflicts stop the update.** Local edits to repo-owned files, diverged git history (non-fast-forward pull), unknown files in the install root, settings values that contradict the new docs, or a machine state that matches neither old nor new procedure: stop, show the conflict, and ask. Do not guess which side wins.
-- **Never delete user files** as part of an update. Removed upstream files or legacy launchers (Desktop `Start MuseBridge.bat` / legacy Chinese-named Desktop bat / Startup `MuseBridge.lnk`) are listed for the user; delete them only with explicit approval.
-- **Credentials stay put:** password files, agy sign-in state, and cloud-browser sign-ins are not touched, copied, or re-entered during an update. If an update genuinely requires re-running `call-init`, say so and ask; do not silently redo logins.
+1. `scripts/check-all.ps1` on the PC: every bridge part passes. `SKIP` for the optional agy line is fine.
+2. `python scripts/check-docs.py`: passes. `Tracked artifacts` shows `SKIP` on a ZIP install.
+3. Sign in from your side with the updated `driver.py`, and run a small command with the updated `kernel.py`.
+4. Try the specific things this update changed.
+5. Confirm [nothing popped up](../fix-bridge/SKILL.md#did-anything-pop-up-on-the-users-screen).
 
-## Self-check / acceptance
+**If something fails** and you can still connect, restore the backup for that part, on both sides if needed, check again, and say what was undone. **If the bridge itself is down,** stop, give the user the exact backup folder, and guide them at the PC. Never leave it half updated.
 
-- Checked latest repo commits/diff AND swept all docs, skills, scripts, jupyter helpers (both PC and cloud workspace), Tray/launcher, and machine state before proposing changes.
-- Presented the sweep plan and received user confirmation before overwriting any file.
-- Reported in plain language throughout: what changed and what it means for the user, no programming jargon (hashes, filenames, segment/PASS counts) and no citations of the rules behind the actions, unless the user asked for more detail, unchanged areas not padded, and anything needing the user's attention or decision called out separately.
-- Created a timestamped backup outside the install root before applying changes, kept user state untouched (`MuseBridgeTray.settings.json` keys preserved, `config.json` / `jupyter-password.txt` / `models.md` untouched), and ran every PC command strictly headless.
-- Rebuilt only what changed (wrote `RunLocalMuse.bat` UTF-8 without BOM + CRLF if changed; never stopped Tray/Jupyter/Tailscale directly from a kernel).
-- Verified with on-PC `scripts/check-all` (bridge segments `PASS`; optional `agy CLI` `SKIP` allowed), `scripts/check-docs.py` (`PASS`; `Tracked artifacts` `SKIP` allowed on ZIP installs), remote `driver.py` login, and Stage 5 hidden-window audit — or rolled back cleanly and reported the failing stage.
+Keep the backup unless the user says to delete it.
 
-## More failure routes
+## Problems
 
-- **Dirty git tree or diverged branch:** If `git status` has local modifications or `git pull --ff-only` fails, stop and show the diff/status; never force-reset or discard local edits without explicit user approval.
-- **`csc.exe` missing / fails, or ARM64 Windows:** Stop and report before touching the running `MuseBridgeTray.exe` (pre-compiling to a staging `.new.exe` guarantees the existing exe is never lost on a compile failure). On ARM64, confirm the `csc.exe` path first instead of forcing x64 paths.
-- **Defender / SmartScreen quarantines freshly compiled `MuseBridgeTray.exe`:** Follow the Windows Security Protection history guidance in `docs/install-steps.md` (restore that single item; never disable Defender/SmartScreen globally), or roll back to the backed-up exe.
-- **Network / GitHub fetch fails:** Stop at Stage 1 and report the error; do not overwrite the install from a partial download.
+- **`csc.exe` missing or the compile fails:** stop before touching the running Tray. On an ARM PC, confirm the compiler path first.
+- **Windows quarantines the new Tray:** restore that one item from Protection history, or put the old one back. Never turn off Defender or SmartScreen.
+- **The download fails:** stop at stage 1. Never update from a partial copy.
+
+## Done when
+
+The user agreed to the changes, a backup exists, the checks pass on both sides or everything was put back, and their settings and passwords are untouched.

@@ -1,8 +1,10 @@
-# Desktop automation (desktop-automation)
+# Desktop Automation (Experimental)
 
-> **Experimental: The contents of this document are not deployed, not tested, and excluded from the initial release installation scope.** What follows describes directions under evaluation, not finished features; do not use this as an installation guide.
+> **Covers:** notes on tools being considered for controlling the PC's screen.
+> **Does not cover:** anything that works today. Do not install from this page.
+> **Read when:** the user asks about controlling desktop apps.
 
-> **Headless-only local execution:** Any command Muse runs on the user's Windows PC (checks, diagnostics, repairs, dispatches) must run strictly headless (no visible PowerShell/console window; this is about local execution, not headless browsers) - Python `subprocess` with `creationflags=subprocess.CREATE_NO_WINDOW`; PowerShell with `-NoProfile -WindowStyle Hidden` combined with `CREATE_NO_WINDOW` (kernel subprocess) or WMI `ShowWindow = [uint16]0` (`-WindowStyle Hidden` alone still flashes a window); WMI launches with both `Win32_ProcessStartup` `ShowWindow = [uint16]0` and `-WindowStyle Hidden`. Never pop a PowerShell/console window on the user's desktop. Full rule: `docs/setup-muse-local.md` (Headless-only execution rule).
+**Nothing here is installed or tested.** These are ideas under evaluation.
 
 ## Prerequisites / inputs
 

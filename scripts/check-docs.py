@@ -8,6 +8,7 @@ Run from anywhere inside the repository (or anywhere on disk):
 """
 import ast
 import fnmatch
+import html
 import json
 import os
 import platform
@@ -662,6 +663,166 @@ def check_headless_spawns(files):
                "%d code files scanned, every spawn headless" % checked)
 
 
+# ---------- Document structure ----------
+# docs/ and skills/ are read by Muse a layer at a time. These checks keep the
+# layers small, say what each file is for, and keep every rule in one place.
+
+SCOPE_LABELS = ("> **Covers:**", "> **Does not cover:**", "> **Read when:**")
+
+# Bytes. The entry guide is read for every task, so it has to stay short.
+SIZE_BUDGETS = (
+    ("entry guide", ("docs/muse-guide.md",), 6 * 1024),
+    ("ordinary PC work", ("docs/muse-guide.md", "docs/local-work.md"), 20 * 1024),
+    ("README", ("README.md",), 7 * 1024),
+)
+
+# Documents read without any Google channel. They may point to one, but the
+# rules themselves belong in docs/google/ and skills/call-*.
+CORE_DOCS = (
+    "docs/muse-guide.md", "docs/local-work.md", "docs/bridge-changes.md",
+    "docs/setup-muse-local.md", "docs/jupyter.md", "docs/tailscale.md",
+    "docs/tray.md", "docs/browser.md", "docs/architecture.md",
+)
+GOOGLE_RE = re.compile(r"\b(?:agy|gemini|ai studio|antigravity)\b", re.IGNORECASE)
+GOOGLE_LINK_RE = re.compile(r"\]\([^)]*(?:google/|skills/call-)[^)]*\)")
+
+# Model names change on the platforms, so only models.md may hold them.
+MODEL_RE = re.compile(
+    r"\bgemini[- ]\d|\bgemini-[a-z0-9.]+-(?:low|medium|high|xhigh)\b"
+    r"|\b(?:carbon|neon|helium|hydrogen)\b",
+    re.IGNORECASE)
+MODEL_ALLOWED_LINE = "*Built with Muse,"  # README build credit
+
+DUPLICATE_WORDS = 22  # a shared run this long is a copied rule, not chance
+
+
+def _read(rel):
+    with open(os.path.join(ROOT, rel), "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _muse_docs(files):
+    return [f for f in files if f.endswith(".md")
+            and (f.startswith("docs/") or f.startswith("skills/"))]
+
+
+def check_scope_headers(files):
+    bad = []
+    docs = _muse_docs(files)
+    for f in docs:
+        head = _read(f).splitlines()[:8]
+        missing = [lab for lab in SCOPE_LABELS
+                   if not any(ln.startswith(lab) and len(ln) > len(lab) + 1 for ln in head)]
+        if missing:
+            bad.append("%s is missing %s" % (f, ", ".join(missing)))
+    if bad:
+        record("Scope headers", "FAIL", "; ".join(bad)
+               + ". Add the three lines under the title so Muse knows whether to read the file.")
+    else:
+        record("Scope headers", "PASS", "%d documents say what they cover" % len(docs))
+
+
+def check_sizes():
+    bad = []
+    seen = []
+    for name, paths, limit in SIZE_BUDGETS:
+        size = sum(os.path.getsize(os.path.join(ROOT, p)) for p in paths)
+        seen.append("%s %.1f/%d KB" % (name, size / 1024.0, limit // 1024))
+        if size > limit:
+            bad.append("%s is %d bytes, limit %d" % (name, size, limit))
+    if bad:
+        record("Document size", "FAIL", "; ".join(bad)
+               + ". Move detail to the document that owns it instead of raising the limit.")
+    else:
+        record("Document size", "PASS", ", ".join(seen))
+
+
+def check_google_separation(files):
+    leaks = []
+    for f in CORE_DOCS:
+        for idx, line in enumerate(_read(f).splitlines(), 1):
+            if GOOGLE_RE.search(line) and not GOOGLE_LINK_RE.search(line):
+                # The health check names its optional last line "agy CLI".
+                if "agy CLI" in line and "optional" in line:
+                    continue
+                leaks.append("%s:%d" % (f, idx))
+    models = []
+    for f in files:
+        if not f.endswith((".md", ".yaml", ".html")):
+            continue
+        for idx, line in enumerate(_read(f).splitlines(), 1):
+            if MODEL_RE.search(line) and not line.startswith(MODEL_ALLOWED_LINE):
+                models.append("%s:%d" % (f, idx))
+    errs = []
+    if leaks:
+        errs.append("Google channel rules outside docs/google/ at %s (link to the rule instead)"
+                    % ", ".join(leaks))
+    if models:
+        errs.append("fixed model names at %s (models belong in models.md, written by call-init)"
+                    % ", ".join(models))
+    if errs:
+        record("Google separation", "FAIL", "; ".join(errs))
+    else:
+        record("Google separation", "PASS", "core documents only link to it, no fixed model names")
+
+
+def _prose_words(text):
+    """(word, line) pairs without code blocks, link targets, or punctuation."""
+    out = []
+    in_code = False
+    for idx, line in enumerate(text.splitlines(), 1):
+        if line.strip().startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        line = re.sub(r"\]\([^)]*\)", "]", line)
+        out.extend((w, idx) for w in re.findall(r"[a-z0-9_.-]*[a-z0-9]", line.lower()))
+    return out
+
+
+def check_duplicate_rules(files):
+    first = {}
+    hits = {}
+    for f in _muse_docs(files):
+        words = _prose_words(_read(f))
+        for i in range(len(words) - DUPLICATE_WORDS + 1):
+            key = " ".join(w for w, _ in words[i:i + DUPLICATE_WORDS])
+            if key not in first:
+                first[key] = (f, words[i][1])
+            elif first[key][0] != f:
+                hits.setdefault((first[key], (f, words[i][1])), key)
+    pairs = {}
+    for (a, b) in hits:
+        pairs.setdefault((a[0], b[0]), (a, b))
+    if pairs:
+        record("Single source", "FAIL", "; ".join(
+            "%s:%d repeats %s:%d" % (b[0], b[1], a[0], a[1]) for a, b in pairs.values())
+            + ". Keep the rule in one file and link to it.")
+    else:
+        record("Single source", "PASS", "no rule text is copied between documents")
+
+
+def check_tutorial_commands():
+    """The browser tutorial repeats some install commands for people.
+
+    The ones that change Windows (tasks, firewall rules) and the launcher
+    must be identical to install-steps.md, in both modes.
+    """
+    norm = lambda s: re.sub(r"\s+", " ", s).strip()
+    guide = re.findall(r"```[a-z]*\n(.*?)```", _read("docs/install-steps.md"), re.DOTALL)
+    page = [norm(html.unescape(re.sub(r"<[^>]+>", "", b))) for b in
+            re.findall(r"<pre[^>]*>(.*?)</pre>", _read("MuseBridge/MuseBridge-Tutorial.html"), re.DOTALL)]
+    markers = ("Register-ScheduledTask", "New-NetFirewallRule", "@echo off", "scripts\\pair.ps1")
+    wanted = [b for b in guide if any(m in b for m in markers)]
+    missing = [norm(b)[:70] for b in wanted if not any(norm(b) in p for p in page)]
+    if missing or not wanted:
+        record("Tutorial commands", "FAIL",
+               "commands in install-steps.md that the tutorial does not match: %s" % (missing or "none found"))
+    else:
+        record("Tutorial commands", "PASS", "%d shared commands match" % len(wanted))
+
+
 def main():
     files = walk_repo()
     check_links(files)
@@ -671,6 +832,11 @@ def main():
     check_python_syntax(files)
     check_powershell_syntax(files)
     check_headless_spawns(files)
+    check_scope_headers(files)
+    check_sizes()
+    check_google_separation(files)
+    check_duplicate_rules(files)
+    check_tutorial_commands()
 
     fails = [r for r in results if r[1] == "FAIL"]
     skips = [r for r in results if r[1] == "SKIP"]

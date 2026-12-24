@@ -1,5 +1,9 @@
 # Installation Steps
 
+> **Covers:** every command for Steps 1 to 10, what success looks like, common failures, and uninstalling.
+> **Does not cover:** who does what and what to ask before and after ([setup-muse-local.md](setup-muse-local.md)), or routine updates ([update-all](../skills/update-all/SKILL.md)).
+> **Read when:** installing, repeating one step, or uninstalling. When repeating a step, read only that step.
+
 This project has no installer; everything is done manually by following the steps below. This document is the single entry point for setting up a Windows PC: follow it in order from start to finish. Setup is only complete once Step 10 passes the acceptance check.
 
 ## Most important rule: stop if any step fails
@@ -7,32 +11,19 @@ This project has no installer; everything is done manually by following the step
 - **If a step fails, stop immediately and do not continue to later steps.** Later steps assume earlier steps succeeded; skipping a failed step only makes problems harder to diagnose.
 - Each section covers four things: (a) commands to paste, (b) what success looks like, (c) common failures and fixes, and (d) which step to re-run after fixing.
 - After fixing an issue, **re-run only the step that failed** (specified in that section's (d)); you do not need to start over from Step 1.
-- There is one setup path with one choice up front: **full mode or sandbox mode** (next section). Everyone then follows the same steps; only the task privilege level (Step 6) and the Jupyter root (Step 5) differ by mode. The other documented exception is pre-login boot: if you prefer to sign in manually after every reboot, you may skip the `MuseBridge-Boot` task in Step 6 and add `"HasBootTask": false` to `MuseBridgeTray.settings.json` (see README) so `check-all` does not flag it missing.
+- There is one setup path with one choice up front: **full mode or sandbox mode** (next section). Everyone then follows the same steps; only the task privilege level (Step 6) and the Jupyter root (Step 5) differ by mode. The other documented exception is pre-login boot: if you prefer to sign in manually after every reboot, you may skip the `MuseBridge-Boot` task in Step 6 and add `"HasBootTask": false` to `MuseBridgeTray.settings.json` so `check-all` does not flag it missing.
 
 ## Prerequisites / inputs
 
 - A Windows PC where you are an administrator (you can right-click and choose "Run as administrator", and click "Yes" on UAC prompts).
 - The project files placed inside **one** top-level `MuseForWindows` folder on the PC — default `C:\MuseForWindows`, or `%USERPROFILE%\MuseForWindows` (`$env:USERPROFILE\MuseForWindows`) for a single-user setup without touching the `C:\` root (containing `MuseBridge/`, `jupyter/`, and `scripts/`). All runtime files (`MuseBridge\Tray\`) and the Python virtual environment (`jupyter-env\`) will also be created inside this same folder; there are no separate `C:\MuseBridge` or `C:\jupyter-env` folders.
 - A PowerShell window. **Steps 6 and 7 always require an administrator PowerShell** (press `Win + X` → "Windows PowerShell (Admin)" or "Terminal (Admin)"; if neither option appears, search for PowerShell in the Start menu → right-click → "Run as administrator"). Steps 3 and 5 write inside your `MuseForWindows` folder and only require administrator privileges if `MuseForWindows` is placed directly under `C:\` (using an administrator PowerShell for the entire setup is easiest).
-- **Antigravity CLI (`agy`) — optional:** only needed for the agy dispatch channel; the local bridge installs and passes without it (Step 10 reports the agy segment as `SKIP`). Install it before you begin only if you want that channel. Paste the official install command in PowerShell (installs to `%LOCALAPPDATA%\agy\bin`):
-
-  ```powershell
-  irm https://antigravity.google/cli/install.ps1 | iex
-  ```
-
-  After installation, **close PowerShell and open a new window** (PATH changes only take effect in a new window), then verify:
-
-  ```powershell
-  agy --version
-  ```
-
-  If it prints a version number, it is installed. Next, run `agy` for the first time and follow the prompt to sign in once with your Google account in your browser (the login credentials are stored on your PC and used for all future task dispatches; if the login expires, see [docs/call-agy.md](call-agy.md) for recovery). After signing in, run `agy models`; your credentials are valid only if the model list loads. If you keep multiple Google accounts for `agy` (separate quota pools), tell Muse during setup or `call-init` so their account labels (never credentials) can be recorded in `models.md`.
-  - **If `agy` is not found after installing:** Close PowerShell and open a new window (PATH hasn't refreshed yet). If it is still not found, check whether `%LOCALAPPDATA%\agy\bin\agy.exe` exists; if it does, add that folder to your PATH and reopen PowerShell.
+- **agy is optional.** Skip it unless the user wants that channel; the bridge works without it, and Step 10 then shows the agy segment as `SKIP`. To install it: [google/accounts.md](google/accounts.md#install-agy-optional).
 - Throughout this guide, `<MuseForWindows>` (set to `$MuseRoot = "C:\MuseForWindows"` by default, or `"$env:USERPROFILE\MuseForWindows"` for a single-user install), `<tailscale-ip>`, and `8888` are fixed conventions: keep `MuseBridge\Tray` and `jupyter-env` inside `<MuseForWindows>`, keep port `8888`, and replace `<tailscale-ip>` with your own Tailscale IP.
 
 ## Choose a mode first: full or sandbox
 
-Ask the user which mode they want before Step 1; do not choose for them. The mode is recorded as `"Mode"` in `MuseBridgeTray.settings.json` (Step 5) and can be switched later (see "Switching modes" in [docs/setup-muse-local.md](setup-muse-local.md)).
+Ask the user which mode they want before Step 1; do not choose for them. The mode is recorded as `"Mode"` in `MuseBridgeTray.settings.json` (Step 5) and can be switched later (see [bridge-changes.md](bridge-changes.md#switch-between-full-and-sandbox)).
 
 | | Full (original design) | Sandbox (subset) |
 |---|---|---|
@@ -218,7 +209,7 @@ Check version: `& "$MuseRoot\jupyter-env\Scripts\python.exe" -c "import jupyter_
 - **The two passwords entered do not match:** Re-run the command in this step and enter it again.
 - **You set a short password under 8 characters:** `jupyter lab password` will not reject it with an error, but for security please re-run this step and set a password of at least 8 characters.
 - **The hash does not appear in the config file:** `jupyter lab password` may not have written it. Check the version table above, inspect the corresponding file and field, and if it wrote to the wrong location, re-run this step.
-- **Forgot the password or want to change it:** Re-running this step is the password-reset procedure — you do not need to redo other steps. **After changing the password, you must also hand over the password file to Muse again** (see Step 9 and the "Password handoff" section in [docs/setup-muse-local.md](setup-muse-local.md)), otherwise Muse will not be able to log in; the new password only takes effect after Jupyter restarts (restart Tray or reboot the PC).
+- **Forgot the password or want to change it:** Re-running this step is the password-reset procedure — you do not need to redo other steps. **After changing the password, you must also hand over the password file to Muse again** (see [Step 9](#c-password-handoff-do-not-skip-steps)), otherwise Muse will not be able to log in; the new password only takes effect after Jupyter restarts (restart Tray or reboot the PC).
 
 ### (d) Re-running after a failure
 
@@ -669,7 +660,7 @@ Get-Content "$MuseRoot\jupyter\config.json"
 
 ### (c) Password handoff (do not skip steps)
 
-**Never paste the Jupyter password directly into chat.** There is only one proper way to hand it over: use a text-file handoff (these 7 steps match the "Password handoff" section in [docs/setup-muse-local.md](setup-muse-local.md) — follow them in numbered order and do not skip any):
+**Never paste the Jupyter password directly into chat.** There is only one proper way to hand it over: use a text-file handoff. Follow these steps in order and do not skip any:
 
 1. **Who set the password:** The password you set yourself on the PC in Step 4 (no characters were shown while typing; entered twice). It exists only on your PC and is never printed or written to any plain text file.
 2. **You create a separate password file:** On your PC, create a new plain text file named `jupyter-password.txt` whose contents are **only that single line containing the password** and nothing else.
@@ -724,10 +715,10 @@ Setup is complete when all four bridge segments (`Tailscale`, `Jupyter`, `Tray`,
 - **`Config not found`, or `host` / `password_file` is still a placeholder:** Go back to Step 9: `jupyter\config.json` has not been created or completed.
 - **Tailscale segment FAIL:** Go back to Step 2 (Tailscale not connected) or Step 7 (blocked by firewall).
 - **Jupyter segment FAIL:** Go back to Step 4 (password or hash location) or Step 3 (JupyterLab not installed properly).
-- **Tray segment FAIL:** Depending on which item the FAIL message mentions, go back to Step 3 (incomplete venv or kernelspec pointing outside), Step 5 (exe missing from `<MuseForWindows>\MuseBridge\Tray\`, invalid `Mode`, or missing `SandboxDir` directory in sandbox mode), Step 6 (missing scheduled task, wrong `-Settings`/`RunLevel` for `Mode`, or Tray/Jupyter running elevated in sandbox mode—exit Tray, fix Step 6 to `-RunLevel Limited`, and restart non-elevated), Step 7 (missing firewall rule), or the **Install-folder permissions** failure route below if an unexpected write grant (such as Everyone, Users, or Authenticated Users) is reported.
+- **Tray segment FAIL:** Depending on which item the FAIL message mentions, go back to Step 3 (incomplete venv or kernelspec pointing outside), Step 5 (exe missing from `<MuseForWindows>\MuseBridge\Tray\`, invalid `Mode`, or missing `SandboxDir` directory in sandbox mode), Step 6 (missing scheduled task, wrong `-Settings`/`RunLevel` for `Mode`, or Tray/Jupyter running elevated in sandbox mode—exit Tray, fix Step 6 to `-RunLevel Limited`, and restart non-elevated), Step 7 (missing firewall rule), or the install-folder failure route below if an unexpected write grant (such as Everyone, Users, or Authenticated Users) is reported.
 - **A non-`agy` segment prints SKIP:** When running `check-all.ps1` on a Windows PC, if the `Jupyter` segment fails, the `Kernels` segment prints `SKIP`; when running `check-all.py` on a non-Windows machine (run with `python scripts/check-all.py`, or `py scripts/check-all.py` on Windows), the `Tailscale`, `Tray`, and `agy CLI` segments print `SKIP`. Any skipped **bridge** segment (`Tailscale`, `Jupyter`, `Tray`, `Kernels`) was not verified and must be verified on the Windows PC.
-- **`agy CLI` segment SKIP (optional — bridge still complete):** `agy` is not installed; the optional `agy` dispatch channel stays disabled and bridge setup is still complete. If you want the `agy` channel later, install it following the "Antigravity CLI (`agy`)" item under Prerequisites / inputs (`irm https://antigravity.google/cli/install.ps1 | iex`, then run `agy --version` to verify) and re-run `call-init`. If `agy CLI` prints **FAIL** (`agy` is installed but `--help` failed) or task dispatch fails due to an expired login, re-sign in via `agy login --no-browser` or interactively on the PC (see [docs/call-agy.md](call-agy.md)).
-- **Kernel count exceeds limit (`Kernels` segment FAIL):** By default, having more than 10 kernels reports **FAIL** (and prints a cleanup command). Preview first with `--dry-run`, verify that all long-running tasks have been moved to WMI, and then run `python jupyter/cleanup-kernels.py --i-confirm-long-tasks-are-wmi` to clean up (if only `py` works on your PC, replace `python` with `py`; see `docs/jupyter.md` for details).
+- **`agy CLI` segment SKIP:** normal. That tool is optional and is not installed; the bridge is complete without it. If it prints **FAIL**, the tool is installed but does not answer: see [google/accounts.md](google/accounts.md#install-agy-optional).
+- **`Kernels` segment FAIL:** more than 10 kernels are open. Follow [Kernel cleanup](jupyter.md#kernel-cleanup).
 
 ### (d) Re-running after a failure
 
@@ -741,7 +732,7 @@ After fixing the step corresponding to the failing segment, re-run **Step 10**. 
 - Double-clicking the Tray icon opens JupyterLab.
 - Give your Muse the Tailscale IP (`100.x.x.x` from Step 2) and port `8888`, and Muse can connect using `config.json` from Step 9.
 - After a reboot, Tray starts on its own (`MuseBridge-Boot` starts headless before sign-in; `MuseBridge-Login` starts the UI 30 seconds after sign-in), so you do not need to click `RunLocalMuse.bat` from Step 8.
-- Next, see the final setup step in [docs/setup-muse-local.md](setup-muse-local.md) to ask the user whether they would like to run `call-init` (initialize dispatch channels) and/or `fix-bridge` (bridge health verification) now—do not run either automatically.
+- Next, ask the user what they want to do now: [After it passes](setup-muse-local.md#after-it-passes).
 
 ---
 
@@ -810,7 +801,7 @@ If the user says no, remove only the program, scheduled tasks, and firewall rule
 - [ ] Tailscale keys on both devices are set to never expire (see [docs/tailscale.md](tailscale.md); the admin console shows Key expiry disabled).
 - [ ] `jupyter\config.json` is not staged for commit (it contains your IP and password file path).
 
-**Tailscale plan/admin fallback:** a personal free plan is usually enough; on an organization tailnet, device approval and key-expiry rules follow the admin's policy. If disabling key expiry is unavailable, record the expiry date and tell the user instead of working around the policy (see `docs/tailscale.md`).
+If key expiry cannot be turned off, see [tailscale.md](tailscale.md#turn-off-key-expiry).
 
 ## Extra failure routes (any step)
 
@@ -820,19 +811,16 @@ If the user says no, remove only the program, scheduled tasks, and firewall rule
 - **Wrong account in the admin window:** Before Steps 4-6, run `whoami` in the administrator PowerShell and confirm it is the same account that is signed in to Windows. If the admin window belongs to a different account, profile paths, the password hash, settings, and scheduled tasks will land in the wrong profile. Stop and re-open PowerShell elevated as the signed-in user.
 - **Python version:** Python 3.11 or newer is recommended (Python 3.9 is the minimum floor; 3.8 or older is too old). Older versions such as 3.9–3.10 can install an older JupyterLab whose config fields and behaviour differ from these steps; if version-related oddities appear on Python below 3.11, upgrade to Python 3.11+ and rebuild `jupyter-env` instead of patching around it.
 - **pip SSL or network errors:** If pip reports `CERTIFICATE_VERIFY_FAILED`, first check the Windows clock is correct and whether the PC is behind a company/school proxy. Do not add `--trusted-host` as a first move; that disables certificate checking. If the error is no space or a path error, free space or use the `%USERPROFILE%` location, then re-run Step 3 only.
-- **Tailscale says Connected but nothing connects:** Run `tailscale status` and `tailscale netcheck` on the PC. A device waiting for admin approval, the Tailscale service stopped/not Automatic, "allow incoming connections" off, another VPN conflicting, or UDP blocked (relay-only, very slow) each need a different fix. Do not reinstall Tailscale or re-run Step 2 blindly.
-- **Firewall rules correct but still unreachable:** After Step 7, check `Get-NetConnectionProfile`. If the Tailscale adapter is classified Public, the Block-Public rule can block the tailnet too; set that network to Private, then continue. If a third-party firewall is installed, its rules also apply; check there before changing these three rules.
-- **Fixing settings without wiping them:** When repairing `UserProfile` or any key in `MuseBridgeTray.settings.json`, read the existing JSON, change only that key, and write it back. Re-running the create-from-scratch command wipes `Mode`, `SandboxDir`, `RootDir`, `HasBootTask`, and `Port`.
+- **Tailscale says Connected but nothing connects, or the firewall rules are right but the PC is still unreachable:** see [tailscale.md](tailscale.md#connected-but-still-not-reachable). Do not reinstall Tailscale or repeat Step 2 blindly. A third-party firewall has its own rules; check those before changing the three rules here.
+- **Changing a setting later:** never repeat Step 5's create-from-scratch command on an existing file; it wipes the user's choices. See [bridge-changes.md](bridge-changes.md#change-settings-without-losing-any).
 - **Task exists but never ran:** Check `Get-ScheduledTaskInfo` (LastRunTime / LastTaskResult) before re-running Step 6. To test boot autostart, use Restart, not shutdown-then-power-on; Fast Startup can skip the full boot path.
 - **Port 8888 already in use:** Find the owner first, for example `Get-NetTCPConnection -LocalPort 8888`. If it is an old Jupyter from this project, stop that. If it is another program, stop and ask the user; changing the port means changing Tray settings, firewall rules, and both config files together. Never kill an unknown PID just to free the port.
-- **Password correct but login still fails:** Check in order: the password file is exactly one line with no BOM and no trailing spaces; the password hash is in the profile Tray actually reads; `jupyter_server_config.py` and `.json` are not both present overriding each other. Only reset the password after those checks.
-- **Upgrading:** Use the `update-all` skill (`skills/update-all/SKILL.md`), or manually back up `MuseBridge\Tray\` settings, `jupyter\config.json`, and `RunLocalMuse.bat` first, stop Tray with its Exit menu if recompiling `MuseBridgeTray.exe`, update repo files (and sync `RunLocalMuse.bat` UTF-8 without BOM + CRLF / remove any legacy Desktop bat per Step 8), recompile Tray (Step 5) if `MuseBridgeTray.cs` changed, and run Step 10. If `git pull` says local changes would be overwritten, stop and ask; do not discard changes with `git restore` to force the pull. If the upgrade fails, restore the backup instead of improvising.
+- **Password correct but login still fails:** see [jupyter.md](jupyter.md#sign-in-fails-with-the-right-password).
 - **Moving the folder or renaming the Windows account:** Moving the folder requires rebuilding the Python venv (Step 3, because Windows venv wrappers and kernelspec embed absolute paths) and rewriting settings, scheduled tasks, and config (Steps 5, 6, and 9); `RunLocalMuse.bat` finds its own folder via `%~dp0`, so Step 8 needs no path edit.
-- **Second PC:** Each PC gets its own IP and password. On Muse's side keep the second PC's `config.json` and password file under different names/folder so they do not overwrite the first PC's.
 - **Local check-all PASS but Muse cannot connect:** Check Muse's own copies first (its `config.json`, password file, and that `websocket-client` is installed on Muse's side). Do not change PC settings that just passed.
 - **ARM64 Windows:** Stop and confirm the `csc.exe` path and Python architecture on that machine before following x64 paths. Do not force the x64 commands.
 
-- **Install-folder permissions (privilege-escalation surface):** In full mode, the scheduled tasks run with highest privileges and execute files inside the install folder (`MuseBridgeTray.exe`, the `jupyter-env` venv, settings); in sandbox mode they run Limited as your user, where write access still lets another process run code as your user at the next task start. Anyone or any low-integrity process that can write those files could get code run at the next task start. This is inherent to the single-folder design; `scripts/check-all` automatically checks the install-folder ACL (failing if unexpected principals such as Everyone, Users, or Authenticated Users have write/modify access, while allowing your own account, Administrators, SYSTEM, and standard Windows inherited read-only / TrustedInstaller / InheritOnly CREATOR OWNER entries). You can also inspect manually in PowerShell with `icacls "<MuseForWindows>"` and `icacls "<MuseForWindows>\MuseBridge\Tray"` and remove any broad write grants (unless you deliberately added them). Do not install into a folder shared with other users. Re-check after moving the folder or restoring from backup, since ACLs may not survive the copy.
+- **The Tray segment reports unexpected write access to the install folder:** inspect it with `icacls "<MuseForWindows>"` and `icacls "<MuseForWindows>\MuseBridge\Tray"`, and remove broad write access for groups such as Everyone, Users, or Authenticated Users, unless the user added it on purpose. Why it matters: [bridge-changes.md](bridge-changes.md#who-can-write-to-the-install-folder).
 
 ### Complete removal checklist
 

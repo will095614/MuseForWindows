@@ -1,119 +1,63 @@
-# call-init — Initialize All Call Skills (Clear Login Walls First)
+# call-init: Prepare the Google Channels
 
-## When to use
+> **Covers:** clearing every sign-in and permission screen before real work, and recording which models each account can use.
+> **Does not cover:** real tasks (the `call-` skills), or how to sign in and switch accounts ([accounts.md](../../docs/google/accounts.md)).
+> **Read when:** the user asks for it after installing, a PC, account, or plan changed, a channel is stuck at a sign-in, or `models.md` is out of date.
 
-Run once after installation before the first dispatch; run again after switching PCs or changing the cloud browser profile; also run this when a dispatch gets stuck on a login wall or permission prompt.
+**Tell the user:** which channels are ready, which are not and why, and what they need to do.
 
-Purpose: walk through every login wall and permission prompt that the three call skills (`call-agy`, `call-gemini-web`, `call-ai-studio`) will encounter while there is no task pressure, and record which models each enabled account can actually use (subscription tiers differ per user and per account, so availability is checked live, never assumed from documentation examples). Sign-in states and permission choices remain stored in their respective places (agy credentials on the PC; web Gemini and AI Studio sign-ins inside the cloud browser profile), so actual dispatches later will not stall mid-run on sign-in or consent prompts.
+## Before you start
 
-## Reporting to the user
+- Run this only when the user asks. All three channels are optional; ask which ones they want.
+- The user must be available for 2-step checks and permission screens.
+- The bridge must be connected for the agy part.
+- Ask which Google account each channel uses. Never assume it is the same one.
+- To refresh one platform's models, do only that platform's section and then section 4.
 
-Follow these instructions strictly, but do not recite them: in progress and final reports, say only what happened, what it means for the user, and anything needing their attention or decision, in plain language. Never say you acted "because/per/according to" a named rule, skill, or doc section, and do not explain which rule required a step. Unless the user asks for more detail, leave out programming jargon and internal evidence (hashes, filenames, PIDs, exit codes, segment/PASS counts, log tails) — still collect and verify that evidence internally before reporting. If something is blocked or needs consent, explain plainly what is blocked, the effect or risk, and what you need from them, without citing the rule behind it. Only if the user asks why/how or asks for more detail do you explain further (rule references only if they ask about the rules themselves). Plain does not mean terse: give the complete picture in plain words -- the result, what it means for the user, and the next step -- without programming jargon or citing rules. Explain the underlying reason only when the user follows up asking why; until then, state the outcome and what happens next, and expand on request.
+One blocked channel does not stop the others. Finish what you can, then report them together.
 
-Here that means: which channels are ready to use, which are not and why in plain words, and what the user needs to do next.
+## 1. agy
 
-## Inputs
+1. Run `agy --version`, `agy login --status`, and `agy models` hidden on the PC.
+2. **Not found:** try the [full path](../../docs/google/accounts.md#install-agy-optional). If it is not there, ask whether the user wants agy. If they do not, record **not enabled (optional)** and move on.
+3. **Signed out or expired:** [sign in](../../docs/google/accounts.md#switch-agy-accounts), then repeat step 1.
+4. Ask whether they have other accounts for agy. Record every label. Each account needs its own `agy models` list; mark the ones you have not switched to as `not checked yet`.
 
-- User present in person: credentials are entered via the chat password card (secure input; Muse cannot see the password content), and Muse uses the stored credentials to sign in inside the cloud browser. The cloud browser is separate from the browser on the user's PC and does not share sign-in state, so signing in once on the cloud side is required; 2-step verification (2FA) is expected and requires the user's assistance to confirm.
-- The cloud browser is open and ready (both web Gemini and AI Studio run in the cloud browser; see `docs/browser.md`).
-- The local bridge is connected (the agy check runs on the PC via local Jupyter; see `docs/setup-muse-local.md`).
+A list that loads proves the sign-in works. Do not send a task.
 
-## Required procedure
+## 2. Web Gemini
 
-Go through all three dispatch channels in order. For each channel, follow the cycle: "check → handle cloud sign-in via password card credentials; if credentials are missing or 2-step verification (2FA) / a permission prompt / local agy sign-in is needed, stop and ask the user to assist → re-test." One blocked channel does not block the others—finish all channels that can pass first, then report them together at the end.
+1. Open `https://gemini.google.com/` in the cloud browser. [Sign in](../../docs/google/accounts.md#sign-in-from-the-cloud-browser) if needed and confirm the account.
+2. Open the model and level selectors and note everything they offer. Do not change the user's default.
+3. Send one short test, such as "Reply OK". If the selected model is locked or is a Flash model, do not send; ask the user to pick another, or record the channel as `not tested`.
+4. Wait for the reply, up to about 3 minutes. No timer is needed. Leave the test chat and every other chat alone.
 
-### 1. agy (local CLI)
+## 3. AI Studio Playground
 
-1. Run `agy --version`, `agy login --status`, and `agy models` strictly headless on the PC via local Jupyter (`subprocess` with `creationflags=subprocess.CREATE_NO_WINDOW`, no visible PowerShell/console pop-ups). Record `agy --version` and the signed-in account label for `models.md`.
-2. If all three produce normal output and the model list can be read, this channel passes for the active account.
-3. If the `agy` command is not found: first try its full path `%LOCALAPPDATA%\agy\bin\agy.exe` (falling back to `UserProfile` in `MuseBridgeTray.settings.json` + `\AppData\Local\agy\bin\agy.exe` if `LOCALAPPDATA` is empty in a pre-login S4U session). If that file does not exist either, ask the user whether they want the optional agy channel: if yes, they install Antigravity CLI themselves on the PC following Prerequisites / inputs in `docs/install-steps.md` (interactive install is the user's job, not Muse's), then re-test via the full path; if no, mark the agy channel **not enabled** in `models.md` and continue—the bridge works without agy. If a Tray/Jupyter restart is ever needed to refresh PATH, never restart Tray/Jupyter directly from a kernel (that severs the remote channel with no way back) — ask the user to use Tray's right-click **Restart Jupyter**, or use a headless WMI standalone script (`Win32_ProcessStartup` `ShowWindow = [uint16]0` + `-WindowStyle Hidden`, with `try`/`finally` cleanup).
-4. If `agy login --status` exits `1` (signed out) or `agy models` reports sign-in expired / invalid credentials: re-sign in using the verified `agy login --no-browser` cloud-browser route (run `agy login --no-browser` headless via a persistent `JupyterKernel` `subprocess.Popen` stdin pipe, open the printed URL in the cloud browser, sign in with password-card credentials + user 2FA assistance if prompted, and feed the callback authorization code back via stdin — see `docs/call-agy.md`), or let the user run `agy` interactively on the PC if they prefer or if `--no-browser` is unavailable. Re-test `agy login --status` and `agy models` once sign-in finishes.
-5. Ask whether the user has additional Google accounts they want to add for agy (separate quota pools). Record all account labels in `models.md` (never credentials), and record each account's own `agy models` inventory (different accounts can have different subscription tiers, and a model list checked under one account never transfers to another). You can prepare each Google account ahead of time (saving credentials in the chat password card and clearing first-time onboarding/terms); because `agy` stores only one active CLI session at a time, switching accounts is done with `agy logout` (clears saved credentials) followed by `agy login` for the next account — do not back up/swap the token file (`C:\Users\<user>\.gemini\antigravity-cli\antigravity-oauth-token`). Verified on agy 1.6.1: `agy login --status` shows the signed-in account (exit 0 signed in / 1 not), `agy login --no-browser` prints a sign-in URL and accepts a pasted authorization code, `agy logout` clears saved credentials, and `agy usage --json` reports account quota (optional: run headless if the user asks to inspect remaining quota or when diagnosing quota errors). Sign-in route: open the `--no-browser` URL in the cloud browser, sign in with password-card credentials, and paste the authorization code from the callback page back to agy — **verified end-to-end on 2026-12-21** (sign-in restored, `agy models` normal). That run did not trigger 2-step verification; if 2-step verification appears on the cloud-browser page, the user assists (prefer phone confirmation / Google Prompt, or passkey/code cooperation as needed; never ask for passwords or backup recovery codes in chat), which has not been encountered yet. Stop and report if any step behaves differently.
-6. Do not dispatch an actual task here or consume quota; being able to read `agy models` proves sign-in and credentials are alive.
+1. Open `https://aistudio.google.com/prompts/new_chat` in the cloud browser. Sign in if needed and confirm the account.
+2. Ask which billing mode they use: subscription quota (`No API key selected`), their own key, or their own paid project. Record the mode and the key or project **name**, never the key. If the page asks for a paid key and that is not their mode, stop and report it.
+3. Open the model menu and Run settings and note what they offer. Do not change the defaults.
+4. Set up [System instructions](../call-ai-studio/SKILL.md#system-instructions). Never replace the user's own text without a yes.
+5. Send one short test, as above. Do not send on a Flash model, a model that is not a text chat model, or a `Paid` model the billing mode does not include.
+6. If an upgrade window appears, close it, and mention that quota may be used up.
 
-### 2. Web Gemini (cloud browser)
+## 4. Record the models
 
-1. Open web Gemini (`https://gemini.google.com/`) in the cloud browser; do not open the user's Chrome.
-2. Verify it is signed in to the intended Google account for this channel (if this channel uses a different Google account from AI Studio inside the cloud browser's default profile, add the second account via the Google account avatar -> **Add another account** and switch via the avatar or `/u/<n>` URL index, verifying the active account label). If not signed in or redirected to a sign-in page: first check that credentials are saved via the chat password card (if not saved, ask the user to enter them in the password card first), then have Muse sign in inside the cloud browser using the stored credentials; if 2-step verification (2FA) appears, stop and ask the user to assist (prefer phone confirmation / Google Prompt; if a one-time code is required, see Account and sign-in fallbacks below), then continue once passed. If a permission / consent prompt appears, explain clearly what the screen is granting permission for and stop so the user can click it themselves. After sign-in completes, refresh to confirm the chat UI loads.
-3. Verify the mode/model and thinking level selectors open (example: Auto / Helium / Neon with Low / Medium / High thinking — note `Auto` has no thinking choice; Carbon may be locked behind a higher tier). Record every mode, its model, whether it has thinking choices and which levels, and any locked items for the model inventory (section 4). Do not change the user's default selection.
-4. Before sending, check the currently selected model: if it is locked/paywalled on this account or is a Flash model, do not send—stop, report it, and ask the user to switch to an unlocked non-Flash option shown in the selector before re-testing (or record this channel as not tested); if Carbon is unlocked on this account, it may be tested like any available model. Once confirmed unlocked and not Flash, send one minimal test message (for example, "Reply OK") and treat it as a foreground short test task (no recurring timer needed; wait actively in foreground and report failure/stall if the page errors out or produces no reply after a reasonable wait such as 2–3 minutes). Use whatever eligible model is currently on the selector without asking for model/tier first—this is an initialization test, not a task dispatch. Note the model and thinking level (or `Auto`, no thinking choice) actually used when reporting back.
-5. Leaving the test chat is fine; do not delete the user's other chats.
+Write what you **saw on each platform today** to `models.md`, next to `config.json` in the cloud workspace. Never copy names from a document, from another account, or from memory. Dispatches read only this file.
 
-### 3. AI Studio Playground (cloud browser)
+For each channel and account:
 
-1. Open AI Studio Playground (`https://aistudio.google.com/prompts/new_chat`) in the cloud browser; do not open the user's Chrome.
-2. Verify it is signed in to the intended Google account for this channel (using the Google account avatar / `/u/<n>` switcher if different from web Gemini's account). If not signed in or redirected to a sign-in page: same as in the previous section, sign in inside the cloud browser using credentials saved via the password card, ask the user to assist with 2-step verification (2FA), explain any permission / consent prompt clearly and let the user click it themselves, then refresh to confirm Playground loads.
-3. Record the billing mode: read the API key status and ask the user which mode they use—subscription quota (**No API key selected**), their own API key, or a paid project they set up. Record the choice in `models.md` (including the specific key/project label — never the key secret — when using own key or paid project, so later dispatches can detect a wrong key/project). If the page asks to link a paid key / set up billing and that is not the user's recorded mode: stop and report it; do not click or select a paid option to continue (see `skills/call-ai-studio/SKILL.md`).
-4. Verify the model menu opens and Thinking level is visible. Record the mainstream text/chat models, which are marked `Paid`, each model's Thinking levels, and the current Run-settings defaults (max output tokens, safety settings, and tools/structured-output toggles) for the model inventory (section 4). Do not change the user's default model or thinking level. Open the **System instructions** panel on the Playground page and inspect whether any content is already filled in:
-   - **Empty:** Write the repo's required chat-only, no-app System instructions directly (see the exact English text in `skills/call-ai-studio/SKILL.md`) and verify the text persists.
-   - **Already matches the repo's required text:** Leave it as-is.
-   - **Already contains different custom text:** **Do NOT overwrite silently.** Inform the user what is currently in System instructions, explain that this repo requires changing it to the chat-only, no-app rule, and ask whether to overwrite their existing setting; only replace it after they confirm.
-   As noted in the panel, it is stored in the browser's local storage so later dispatches inherit it by default without rewriting it every time; however, settings can reset, so still verify it is present when dispatching.
-5. Before sending, check the currently selected model: if it is not available under the recorded billing mode (e.g. `Paid` while on subscription quota), is a Flash model, or is not a chat model (image / video / music / Embedding, etc.), do not send—stop, report it, and ask the user to switch to an available non-Flash chat model under the recorded billing mode before re-testing (or record this channel as not tested). Only after confirming it is an available non-Flash chat model under the recorded billing mode, send one minimal test message (for example, "Reply OK") as a foreground short test task (no recurring timer needed; wait actively in foreground and report failure/stall if the page errors out or produces no reply after 2–3 minutes). Use whatever eligible model is currently in the menu without asking first—this is an initialization test, not a task dispatch. Note the model and thinking level actually used when reporting back.
-6. If an upgrade / link paid key dialog pops up during generation: close it without clicking any buttons inside, and note in the report that this dialog was skipped and quota may be exhausted.
+- Check date, and `enabled`, `not enabled`, `not tested`, or `not updated`.
+- Account label, the `/u/<n>` number if used, and the plan name if shown. Never credentials.
+- **Every model or mode, spelled exactly as the platform shows it.** For each one: the levels it offers (or `none`), how a level is chosen (part of the ID, a menu, or a setting), and whether it is available, locked, or `Paid`. Mark Flash models `not used`.
+- agy: the version. AI Studio: the billing mode, the key or project name, and the default Run settings.
 
-### 4. Model inventory check (record what this account can actually use)
+If only part was checked, keep the rest of the file and mark those parts `not updated`. The file is never committed.
 
-Subscription tiers differ per user and per account, so do not assume model availability from documentation. During the three channel checks above, collect the live inventory:
+## 5. Report
 
-1. **agy:** mark channel status (`enabled` or `not enabled (optional)`), record `agy --version`, every Google account label the user wants for `agy` (never credentials), and for each checked account its `agy models` list (marking selectable vs locked/paywalled entries; if an additional account was not switched into yet, mark its inventory `not checked yet` so dispatch checks `agy models` after switching).
-2. **Web Gemini:** mark channel status (`enabled` or `not enabled`), record the Google account label (and `/u/<n>` index if multiple Google accounts are signed into the cloud browser profile), every mode/model, its thinking levels (noting which modes, such as `Auto`, have no thinking choice), and any locked items.
-3. **AI Studio Playground:** mark channel status (`enabled` or `not enabled`), record the Google account label (and `/u/<n>` index if applicable), billing mode (subscription quota `No API key selected` / own API key label / paid project label — never the key secret), mainstream text/chat models, `Paid` marks and which Paid models are unlocked under the recorded billing mode, each model's Thinking levels, and Run-settings defaults (max output tokens, safety settings, tools/structured-output toggles).
-4. Note the subscription tier label shown on each surface, if any (for example a plan badge next to the account).
-5. Write the inventory to `models.md` in the **cloud workspace, in the same directory as `driver.py`'s `config.json`** (not on the PC: dispatch reads it from the cloud side, so it stays reachable even if the local bridge is down; `models.md` is gitignored and must never be committed). Include the check date, enabled/not-enabled flags, `agy --version`, per-channel account labels, billing mode + key/project label, Run-settings defaults, tier labels seen, and per-channel selectable models/tiers plus paid/locked ones. Markdown is used so both the user and Muse can read and edit it directly.
-6. Example of what one account showed on 2026-12-20 (example only; the live check wins): agy Neon/Helium/Hydrogen `low`/`medium`/`high`/`xhigh`, Carbon `low`/`medium`/`high`, Orchestrator Neon/Carbon with no tier; Playground Neon/Hydrogen `Low`–`Extra High`, Helium `Minimal`–`Extra High`, Carbon Paid `Low`–`High`; web Gemini Auto (no thinking choice) / Helium / Neon with Low/Medium/High thinking, Carbon locked behind a higher tier.
+Go through the channels one at a time: signed in or not, test passed or not and with which model, and what is left to do. Do not just say "all done". A passed test shows that sign-in works, not how much quota is left; say so.
 
-Default routing preference (user may override): model strength order Carbon > Neon > Helium > Hydrogen > Flash; within agy, Neon xhigh ranks above Orchestrator Neon. Do not use Flash models for dispatch.
+## Done when
 
-### 5. Report
-
-Report all three dispatch channels and the inventory one by one—do not just say "all done":
-
-| Channel | Sign-in status | Test result | Remaining actions |
-|---|---|---|---|
-| agy | Signed in (account label(s)) / Not enabled (optional) / Pending sign-in | `agy --version` & `agy models` readable / Not enabled (optional) / Failure reason | None / Action needed from user |
-| Web Gemini | Signed in (account label) / Pending password card credentials / Pending 2-step verification (2FA) or permission prompt | Test message replied (Model: ..., Thinking: ...) / Failure reason | None / Action needed from user |
-| AI Studio | Signed in (account label) / Pending password card credentials / Pending 2-step verification (2FA) or permission prompt | Test message replied (Model: ..., Thinking: ..., billing mode as recorded, System instructions: applied / kept / overwritten with approval) / Failure reason | None / Action needed from user |
-| Model inventory | Tier labels seen / not shown | `models.md` written to cloud workspace (with check date, enabled flags, account labels, `agy --version`, billing mode, Run-settings defaults) / Partial (note channels not updated) / Failure reason | None / Re-run call-init |
-
-If any channel fails, state clearly which one, which step it is stuck on, and what the user needs to do; never claim a failing channel passed.
-
-## Rules
-
-- Always take credentials via the chat password card and have Muse sign in inside the cloud browser using the stored credentials; never ask the user to paste a password in chat, and never tell them to type their password into the cloud browser themselves. Ask the user to assist with 2-step verification (2FA) confirmation.
-- The user clicks permission / consent prompts themselves. Muse first explains clearly what the screen is granting permission for, then waits for them to click.
-- Do not ask for model/tier or consume regular task quota during the initialization test: one minimal message is enough. When actually dispatching tasks later, follow each call skill's rules for asking and set up Muse's built-in 5-minute recurring check loop for regular/long tasks (short test messages here run in foreground without a timer).
-- Do not change the user's default model or thinking level just for testing. System instructions on the AI Studio Playground page may only be written directly when empty; if custom instructions already exist, ask the user before overwriting.
-- In AI Studio, never newly select or link a paid key, select a paid project, or enable billing without the user's explicit consent; a key/project the user already set up and recorded in `models.md` is their chosen mode. Stop and report if the page state differs from the record.
-- All local checks Muse executes on the Windows PC (such as `agy --version` / `agy models`) must run strictly headless (`creationflags=subprocess.CREATE_NO_WINDOW` and `-NoProfile -WindowStyle Hidden` if PowerShell is invoked; WMI launches need both `Win32_ProcessStartup` `ShowWindow = [uint16]0` and `-WindowStyle Hidden`) so no console window flashes on the user's screen. Never restart Tray/Jupyter directly from a kernel.
-- The dispatch skills (`call-agy`, `call-gemini-web`, `call-ai-studio`) always read the cloud-workspace `models.md` before dispatching to verify channel enabled status, account label, billing mode, and model eligibility, and list options from it when asking. `models.md` is **stale** if the check date predates an account/plan/billing change, if `agy --version` or the live UI menu differs from what was recorded, or if the target channel is marked `"not updated"` / `"not tested"` from a partial run; if `models.md` is missing, unreadable/corrupt, or stale, remind the user to re-run this skill instead of guessing from documentation examples.
-- If a later dispatch still stalls on sign-in: it is usually because sign-in expired—follow the login-expiration checklist in `docs/quota-routing.md`, or re-run this skill.
-
-## Self-check / acceptance
-
-- agy: `agy --version`, `agy login --status`, and `agy models` ran on the PC and the results were reported (or `agy` was explicitly marked `Not enabled (optional)` in `models.md` if not installed and the user chose not to install it).
-- Web Gemini: cloud browser sign-in verified, selectors verified, foreground test message received a reply (or timed-out/failed state reported), and the actual model and thinking level (or `Auto`, no thinking choice) were noted.
-- AI Studio: cloud browser sign-in verified, billing mode (and key/project label if applicable) recorded and verified, model menu / Thinking level / Run-settings defaults verified, System instructions checked on Playground (written directly if empty; asked user before overwriting any existing custom text) and verified present, foreground test message received a reply (or timed-out/failed state reported), and the actual model and thinking level were noted.
-- agy login (if needed) completed via the verified `agy login --no-browser` cloud-browser route or interactively by the user locally; web Gemini and AI Studio login walls used password card credentials to sign in inside the cloud browser with user assistance for 2-step verification (2FA), permission / consent prompts were clearly explained and clicked by the user themselves, and no passwords appeared in chat.
-- `models.md` was written to the cloud workspace next to `driver.py`'s `config.json` (never committed), with check date, enabled flags, `agy --version`, per-channel account labels (including all `agy` accounts and per-account inventories), billing mode + key/project label, Run-settings defaults, tier labels, and per-channel selectable vs paid/locked models.
-- The report table lists all three channels and the model inventory individually, and any failing channel clearly states which step it is stuck on.
-
-## Account and sign-in fallbacks
-
-Channels need not share one Google account. Before testing, ask which account each channel uses and record it in `models.md` (account label only, never credentials). If Web Gemini and AI Studio use different Google accounts in the cloud browser's default profile, sign into both via the Google account avatar -> **Add another account** and select the right account via the avatar or `/u/<n>` URL index, recording the index/label in `models.md`. Then:
-
-- **2-Step Verification / passkey prompt appears** -> stop and ask the user to assist with 2FA (prefer phone confirmation / Google Prompt, or direct entry on the cloud browser page if interactive takeover is available; if a one-time verification code is the only option and direct entry is unavailable, use **Try another way** to switch to phone prompt first, or accept the user's one-time code with their explicit cooperation — never ask for passwords or backup recovery codes in chat); resume only after they confirm.
-- **Sign-in blocked / unusual-activity challenge / verification loop** -> do not retry repeatedly (retries can extend lockouts). Stop, report the exact screen, and ask the user to sign in once from a device/location they normally use to clear the account trust check (note: signing in on the user's own local browser does not copy cookies into Muse's cloud browser profile); then retry once in the cloud browser, or mark that channel not enabled and continue with the others.
-- **Workspace / school account redirects to an organization SSO page, or an admin policy blocks the service** -> do not work around the policy. Ask the user whether to use a personal account for that channel or leave it not enabled; record the choice.
-- **Different accounts per channel** -> test and record each channel under its own account; a model list checked under one account never transfers to another.
-- **Channel unavailable on this account/plan** -> mark it not enabled in `models.md`; the bridge and other channels still work.
-- **"This browser or app may not be secure" / sign-in refused before password entry** -> do not retry the password or use stealth/user-agent tricks. Stop, report the screen, and note that signing in on the user's own normal browser does not populate cookies in Muse's cloud browser profile (only clears account security checks, or the user can choose to mark the channel not enabled rather than switching Muse to local Chrome).
-- **Passkey prompt but the passkey is on the user's phone/device** -> cross-device passkey sign-in needs QR scan plus Bluetooth proximity, which a cloud browser cannot satisfy. Use **Try another way** (password + 2-Step Verification) if available; otherwise stop and ask the user. Never create a passkey on a shared/cloud device.
-- **Verification code not arriving / repeatedly rejected** -> switch to another enrolled method via **Try another way** instead of resending codes repeatedly; only the newest code is valid.
-
-## More failure routes
-
-- A passed init test proves login and channel liveness only; it does not prove remaining quota. Say so in the report; the first real dispatch can still hit quota.
-- If writing `models.md` fails or only some channels were checked, keep the previous file, mark which channels were `"not updated"` / `"not tested"`, and do not let later dispatches assume a full inventory.
-- If the current selector is a Flash model, do not run the minimal test on it: ask the user to switch to an available non-Flash model first, or record that channel as not tested.
-- If agy credentials expired and the user is not at the PC, Muse can re-sign in remotely via the verified `agy login --no-browser` cloud-browser route (with password-card credentials + user 2FA assistance if prompted); if `--no-browser` is unavailable or fails and interactive local re-login is needed, stop and agree a time when the user is at the PC.
+Every channel the user wanted was tested or has a clear reason it was not, `models.md` holds today's live lists, no password appeared in chat, and nothing was bought.

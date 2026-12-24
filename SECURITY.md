@@ -1,4 +1,8 @@
-# Security Policy (SECURITY.md)
+# Security Policy
+
+> **Covers:** what must never be committed, how to report a problem, and what to do if a password leaks.
+> **Does not cover:** deliberate design choices ([docs/design.md](docs/design.md)).
+> **Read when:** committing changes, or reporting a security problem.
 
 ## What must never be committed to the repo
 
@@ -18,7 +22,7 @@ Keep only placeholders in the repo: `<tailscale-ip>`, `<github-username>`, and `
 
 - Do not upload files containing API keys.
 - Enable GitHub two-factor authentication (2FA).
-- Share your Jupyter password only via text-file handoff; never paste it into chat or anywhere public.
+- Never paste your Jupyter password into chat or anywhere public.
 
 ## Reporting a security vulnerability
 

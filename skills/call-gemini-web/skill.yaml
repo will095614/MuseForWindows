@@ -1,5 +1,5 @@
 name: "call-gemini-web"
 title: "Call Gemini Web"
-description: "Use when: simple or image questions without local-file work. Do not use for: coding dispatch the user chose for agy, or PC file edits. Dispatch tasks to web Gemini: always read cloud-workspace models.md first to verify web Gemini is enabled, check recorded account label and eligibility, and ask for the mode/model and per-mode thinking level from models.md if not already specified (Auto has no thinking choice; Carbon may be locked on some accounts, unlocked means selectable), dispatch in the cloud browser (fetching local PC images via Jupyter first when needed), confirm the selectors match every time, use a 5-minute built-in check loop for long tasks, and handle quota limits or stalls without switching channels silently."
+description: "Use when: the user asks for web Gemini, for a question or an image. Do not use for: coding tasks meant for agy, or editing PC files. Asks for model and level from models.md, brings over images from the PC, confirms the selectors before sending, checks every 5 minutes, and returns the complete reply."
 category: "Work and knowledge"
 include_in_prompt: true

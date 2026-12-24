@@ -1,5 +1,5 @@
 name: "call-init"
 title: "Call Init"
-description: "Use when: first setup, new PC/account, or a dispatch stalls on login/permission. Do not use for: every dispatch. Initialize all call skills and write the live model inventory to cloud-workspace models.md (same folder as driver.py's config.json): check optional agy (agy --version, agy login --status, agy models, plus any extra agy account labels, without consuming quota; mark not enabled if absent), sign in to web Gemini and AI Studio Playground in the cloud browser via password card + user-assisted 2FA, record AI Studio billing mode and Run-settings defaults, conditionally set Playground System instructions, run minimal foreground test messages on eligible non-Flash chat models, and report status channel by channel."
+description: "Use when: preparing agy, web Gemini, or AI Studio for the first time, after a PC, account, or plan change, when a channel is stuck at a sign-in, or when the recorded models are out of date. Do not use for: every dispatch. Clears sign-in screens, tests each channel, and records the live model list in models.md."
 category: "Work and knowledge"
 include_in_prompt: true
