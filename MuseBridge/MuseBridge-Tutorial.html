@@ -416,7 +416,7 @@ powershell -ExecutionPolicy Bypass -NoProfile -File .\scripts\check-all.ps1</cod
   <tr><td><span class="dot dot-gray"></span>Gray</td><td>Jupyter stopped (or exiting after you confirmed "Exit (stop Jupyter &amp; Tailscale)", which makes the icon disappear and disconnects Tailscale)</td><td>When gray, right-click → "Restart Jupyter"; if you exited and the icon disappeared, double-click "RunLocalMuse.bat" in your MuseForWindows folder or reboot to bring Tray and Tailscale back</td></tr>
 </table>
 <ul>
-  <li><b>Status line:</b> Top disabled line shows live Jupyter + Tailscale state (e.g., <code>Status: Jupyter running, Tailscale connected</code>).</li>
+  <li><b>Status line:</b> The top line of the menu shows the current state with a coloured dot (e.g., <code>Jupyter running, Tailscale connected</code>). It is not a button.</li>
   <li><b>Restart Jupyter / Open JupyterLab:</b> Double-click the icon (or right-click → "Open JupyterLab") to open JupyterLab; click "Restart Jupyter" to clear any 24h failure lock and rebind Jupyter.</li>
   <li><b>View command log:</b> Shows every command that ran on your PC through the bridge: when, whether Muse or a Notebook sent it, and whether it worked. Click one to read all of it. Output is not kept, and passwords are hidden when they are recognised, but not every secret can be.</li>
   <li><b>Restart Tailscale service / Open admin console:</b> Restarts the Windows Tailscale service (requires administrator privileges; automatically checks and rebinds Jupyter if the Tailscale IP changed), or opens <code>https://login.tailscale.com/admin/machines</code> in your browser.</li>

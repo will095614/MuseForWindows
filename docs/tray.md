@@ -18,7 +18,7 @@ Tray (`MuseBridgeTray.exe`) is the small round icon near the clock. It starts Ju
 ## Menu
 
 ```text
-Status: Jupyter running, Tailscale connected
+(dot) Jupyter running, Tailscale connected
 -----------------
 Restart Jupyter
 Open JupyterLab
@@ -30,15 +30,18 @@ Open admin console
 Exit (stop Jupyter & Tailscale)
 ```
 
+- **The first line** is the current state, with a dot in the icon's colour. It cannot be clicked.
 - **Restart Jupyter** clears the failure count and starts Jupyter again on the current address. Every kernel is lost, including any running work.
 - **Open JupyterLab** opens it in the user's browser. Double-clicking the icon does the same.
 - **View command log** opens the [command log](#command-log).
 - **Restart Tailscale service** needs administrator rights. In sandbox mode Tray does not have them, so the user does this from an administrator PowerShell. Never start Tray as administrator to get around it. If the address changed, Tray restarts Jupyter on the new one.
 - **Open admin console** opens the Tailscale machines page.
 
+The menu and the command log follow the Windows light or dark setting.
+
 ## Command log
 
-A window that lists every command run on this PC through Jupyter, newest first: when, who sent it (Muse or a Notebook), whether it worked, and how long it took. The user can search, show only problems, and click one to read all of it. It opens only when the user chooses it, and it cannot change anything.
+A window that lists every command run on this PC through Jupyter, newest first: when, who sent it (Muse or a Notebook), whether it worked, and how long it took. The user can search, show only Muse, only Notebooks, or only problems, and click one to read or copy all of it. It opens only when the user chooses it, and it cannot change anything.
 
 - **Recorded:** commands in kernels, including failed ones, background requests, and work done before sign-in, plus long tasks started with `wmi-run.ps1`. `No end recorded` means the kernel stopped part-way.
 - **Not recorded:** output, and files read or written directly through Jupyter's file API.

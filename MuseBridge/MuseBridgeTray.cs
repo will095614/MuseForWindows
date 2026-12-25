@@ -89,6 +89,7 @@ namespace MuseBridgeTray
             bool createdUi;
             uiActiveMutex = CreateTrayMutex("MuseBridgeUIActive", out createdUi);
 
+            Ui.Start();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new TrayApp());
@@ -2184,109 +2185,555 @@ namespace MuseBridgeTray
         }
     }
 
+    // Look of the menu and the command log window. Colours follow the Windows
+    // light/dark setting; everything else is the same on every PC.
+    // A fault while drawing must never close Tray, because Tray keeps the
+    // bridge alive: every paint handler goes through Ui.Safe.
+    static class Ui
+    {
+        public static bool Dark;
+        public static Color Back, Surface, Border, Text, Muted, Accent, Hover, Selected;
+        public static float Scale = 1f;
+
+        // First, before anything loads a font: once the drawing library has
+        // started, it keeps the scale it saw then. Without this call Windows
+        // stretches the picture on high-resolution screens and text blurs.
+        static readonly bool aware = MakeAware();
+        static readonly string textFont = FirstFont("Segoe UI Variable Text", "Segoe UI");
+        static readonly string codeFont = FirstFont("Cascadia Mono", "Consolas");
+        static readonly string iconFont = FirstFont("Segoe Fluent Icons", "Segoe MDL2 Assets");
+
+        [DllImport("user32.dll")]
+        static extern bool SetProcessDPIAware();
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
+
+        static bool MakeAware()
+        {
+            try { return SetProcessDPIAware(); } catch { return false; }
+        }
+
+        // Call before the first window.
+        public static void Start()
+        {
+            try { using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Scale = g.DpiX / 96f; } catch { }
+            Load(null);
+        }
+
+        // force: null = follow Windows.
+        public static void Load(bool? force)
+        {
+            bool dark = false;
+            if (force.HasValue) dark = force.Value;
+            else
+            {
+                try
+                {
+                    object v = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
+                    dark = v is int && (int)v == 0;
+                }
+                catch { }
+            }
+            Dark = dark;
+            if (SystemInformation.HighContrast)
+            {
+                // The user chose these colours to be able to read the screen.
+                Dark = SystemColors.Window.GetBrightness() < 0.5f;
+                Back = Surface = SystemColors.Window;
+                Border = Text = Muted = SystemColors.WindowText;
+                Accent = Hover = Selected = SystemColors.Highlight;
+            }
+            else if (dark)
+            {
+                Back = Hex(0x1B1C1F); Surface = Hex(0x242629); Border = Hex(0x3A3D43);
+                Text = Hex(0xF1F2F4); Muted = Hex(0xA4AAB5); Accent = Hex(0x78AEFF);
+                Hover = Hex(0x33363C); Selected = Hex(0x2C3A52);
+            }
+            else
+            {
+                Back = Hex(0xF4F5F7); Surface = Hex(0xFFFFFF); Border = Hex(0xDFE2E7);
+                Text = Hex(0x1B1D21); Muted = Hex(0x5C6370); Accent = Hex(0x1F66D9);
+                Hover = Hex(0xEBEDF1); Selected = Hex(0xE3EDFD);
+            }
+        }
+
+        static Color Hex(int rgb) { return Color.FromArgb(255, Color.FromArgb(rgb)); }
+
+        public static int S(int px) { return (int)Math.Round(px * Scale); }
+
+        static string FirstFont(string first, string second)
+        {
+            foreach (string name in new string[] { first, second })
+            {
+                try { using (FontFamily f = new FontFamily(name)) return name; }
+                catch (ArgumentException) { }
+            }
+            return null;
+        }
+
+        public static Font TextFont(float points, bool bold)
+        {
+            FontStyle style = bold ? FontStyle.Bold : FontStyle.Regular;
+            return textFont == null ? new Font(SystemFonts.MessageBoxFont.FontFamily, points, style) : new Font(textFont, points, style);
+        }
+
+        public static Font CodeFont(float points)
+        {
+            return codeFont == null ? new Font(FontFamily.GenericMonospace, points) : new Font(codeFont, points);
+        }
+
+        public static void Safe(Action draw)
+        {
+            try { draw(); } catch { }
+        }
+
+        public static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float radius)
+        {
+            float d = Math.Max(1f, Math.Min(radius * 2f, Math.Min(r.Width, r.Height)));
+            System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        public static void FillRound(Graphics g, Rectangle r, int radius, Color fill, Color line)
+        {
+            System.Drawing.Drawing2D.SmoothingMode old = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (System.Drawing.Drawing2D.GraphicsPath p = Round(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f), radius))
+            {
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
+                if (line != Color.Empty) using (Pen pen = new Pen(line)) g.DrawPath(pen, p);
+            }
+            g.SmoothingMode = old;
+        }
+
+        // A symbol from the icon font built into Windows 10 and 11.
+        public static void Glyph(Graphics g, int code, Rectangle r, float points, Color color)
+        {
+            if (iconFont == null) return;
+            System.Drawing.Text.TextRenderingHint old = g.TextRenderingHint;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using (Font f = new Font(iconFont, points))
+            using (SolidBrush b = new SolidBrush(color))
+            using (StringFormat sf = new StringFormat(StringFormat.GenericTypographic))
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(char.ConvertFromUtf32(code), f, b, r, sf);
+            }
+            g.TextRenderingHint = old;
+        }
+
+        // Dark title bar, rounded corners, and dark scroll bars where this
+        // Windows version has them. Older versions ignore the request.
+        public static void DressWindow(IntPtr handle)
+        {
+            try
+            {
+                int dark = Dark ? 1 : 0;
+                if (DwmSetWindowAttribute(handle, 20, ref dark, 4) != 0) DwmSetWindowAttribute(handle, 19, ref dark, 4);
+                int round = 2;
+                DwmSetWindowAttribute(handle, 33, ref round, 4);
+            }
+            catch { }
+        }
+
+        public static void DressScrollBars(IntPtr handle)
+        {
+            try { SetWindowTheme(handle, Dark ? "DarkMode_Explorer" : "Explorer", null); } catch { }
+        }
+    }
+
+    // The right-click menu: flat, with symbols and more room.
+    class TrayMenuRenderer : ToolStripProfessionalRenderer
+    {
+        public TrayMenuRenderer() { RoundedEdges = false; }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            Ui.Safe(delegate { e.Graphics.Clear(Ui.Surface); });
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            Ui.Safe(delegate
+            {
+                using (Pen p = new Pen(Ui.Border)) e.Graphics.DrawRectangle(p, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+            });
+        }
+
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            Ui.Safe(delegate
+            {
+                int y = e.Item.Height / 2;
+                using (Pen p = new Pen(Ui.Border)) e.Graphics.DrawLine(p, Ui.S(12), y, e.Item.Width - Ui.S(12), y);
+            });
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected || !e.Item.Enabled) return;
+            Ui.Safe(delegate
+            {
+                Ui.FillRound(e.Graphics, new Rectangle(Ui.S(4), Ui.S(1), e.Item.Width - Ui.S(8), e.Item.Height - Ui.S(2)), Ui.S(5), Ui.Hover, Color.Empty);
+            });
+        }
+
+        protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e) { }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            Ui.Safe(delegate
+            {
+                TrayMenuItem item = e.Item as TrayMenuItem;
+                Color color = SystemInformation.HighContrast && e.Item.Selected ? SystemColors.HighlightText : Ui.Text;
+                int h = e.Item.Height;
+                Rectangle icon = new Rectangle(Ui.S(12), (h - Ui.S(20)) / 2, Ui.S(20), Ui.S(20));
+                if (item != null && item.Dot != Color.Empty)
+                {
+                    System.Drawing.Drawing2D.SmoothingMode old = e.Graphics.SmoothingMode;
+                    e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using (SolidBrush b = new SolidBrush(item.Dot))
+                        e.Graphics.FillEllipse(b, icon.X + Ui.S(5), icon.Y + Ui.S(5), Ui.S(10), Ui.S(10));
+                    e.Graphics.SmoothingMode = old;
+                }
+                else if (item != null && item.Symbol != 0)
+                    Ui.Glyph(e.Graphics, item.Symbol, icon, 10.5f, color == Ui.Text ? Ui.Muted : color);
+                Rectangle text = new Rectangle(Ui.S(42), 0, e.Item.Width - Ui.S(50), h);
+                TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, text, color,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | (e.TextFormat & TextFormatFlags.HidePrefix));
+            });
+        }
+    }
+
+    class TrayMenuItem : ToolStripMenuItem
+    {
+        public int Symbol;
+        public Color Dot = Color.Empty;
+
+        public TrayMenuItem(string text, int symbol) : base(text)
+        {
+            Symbol = symbol;
+            AutoSize = false;
+        }
+    }
+
+    static class TrayMenu
+    {
+        public static TrayMenuItem Add(ContextMenuStrip menu, string text, int symbol, Action click)
+        {
+            TrayMenuItem item = new TrayMenuItem(text, symbol);
+            if (click != null) item.Click += delegate { click(); };
+            menu.Items.Add(item);
+            return item;
+        }
+
+        public static void Separator(ContextMenuStrip menu)
+        {
+            ToolStripSeparator s = new ToolStripSeparator();
+            s.AutoSize = false;
+            menu.Items.Add(s);
+        }
+
+        // Sizes and colours. Runs each time the menu opens, so a change of
+        // theme or of the status text is always taken in.
+        public static void Dress(ContextMenuStrip menu)
+        {
+            if (!(menu.Renderer is TrayMenuRenderer))
+            {
+                menu.Renderer = new TrayMenuRenderer();
+                menu.ShowImageMargin = false;
+                menu.Font = Ui.TextFont(10f, false);
+                menu.Padding = new Padding(0, Ui.S(5), 0, Ui.S(5));
+            }
+            menu.BackColor = Ui.Surface;
+            int width = Ui.S(240), height = menu.Padding.Vertical;
+            foreach (ToolStripItem i in menu.Items)
+                width = Math.Max(width, TextRenderer.MeasureText(i.Text, menu.Font).Width + Ui.S(66));
+            foreach (ToolStripItem i in menu.Items)
+            {
+                i.Margin = Padding.Empty;
+                i.Size = new Size(width, i is ToolStripSeparator ? Ui.S(9) : Ui.S(34));
+                height += i.Height;
+            }
+            // Its own sum leaves out part of the width, so measure where the
+            // items really end.
+            menu.AutoSize = false;
+            menu.Size = new Size(width * 2, height + 2);
+            menu.PerformLayout();
+            int right = menu.Items.Count > 0 ? menu.Items[0].Bounds.Right : width;
+            if (right > 0) menu.Width = right + 1;
+            Ui.DressWindow(menu.Handle);
+        }
+    }
+
+    // A button, or a switch that stays pressed, drawn in the same style.
+    class FlatButton : CheckBox
+    {
+        public int Symbol;
+        public bool Switch;
+        bool hover, down;
+
+        public FlatButton(string text, int symbol, bool isSwitch)
+        {
+            Text = text;
+            Symbol = symbol;
+            Switch = isSwitch;
+            AutoCheck = isSwitch;
+            Appearance = Appearance.Button;
+            AutoSize = false;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            if (!isSwitch) AccessibleRole = AccessibleRole.PushButton;
+        }
+
+        public void Fit()
+        {
+            Size = new Size(TextRenderer.MeasureText(Text.Replace("&", ""), Font).Width + Ui.S(Symbol == 0 ? 22 : 42), Ui.S(32));
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Ui.Safe(delegate
+            {
+                Graphics g = e.Graphics;
+                g.Clear(Parent == null ? Ui.Back : Parent.BackColor);
+                bool on = Switch && Checked;
+                Color fill = on ? Ui.Selected : (hover && Enabled ? Ui.Hover : Ui.Surface);
+                if (down && Enabled) fill = Ui.Selected;
+                Color line = on ? Ui.Accent : Ui.Border;
+                Ui.FillRound(g, ClientRectangle, Ui.S(6), fill, line);
+                Color text = !Enabled ? ControlPaint.Dark(Ui.Muted, Ui.Dark ? 0.1f : -0.5f) : Ui.Text;
+                if (SystemInformation.HighContrast && (on || (hover && Enabled))) text = SystemColors.HighlightText;
+                int x = Ui.S(11);
+                if (Symbol != 0)
+                {
+                    Ui.Glyph(g, Symbol, new Rectangle(Ui.S(9), (Height - Ui.S(18)) / 2, Ui.S(18), Ui.S(18)), 9.5f, on ? Ui.Accent : text);
+                    x = Ui.S(31);
+                }
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, Width - x, Height), text,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | (ShowKeyboardCues ? 0 : TextFormatFlags.HidePrefix));
+                if (Focused && ShowFocusCues)
+                {
+                    Rectangle f = ClientRectangle;
+                    f.Inflate(-Ui.S(2), -Ui.S(2));
+                    using (System.Drawing.Drawing2D.GraphicsPath p = Ui.Round(f, Ui.S(4)))
+                    using (Pen pen = new Pen(Ui.Accent, Ui.S(2))) { g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias; g.DrawPath(pen, p); }
+                }
+            });
+        }
+    }
+
+    // A list that draws without flicker, and paints the space below the last
+    // row itself: Windows would draw grey column lines there.
+    class SmoothList : ListView
+    {
+        const int WM_PAINT = 0x000F;
+        public string EmptyText = "";
+
+        public SmoothList() { DoubleBuffered = true; }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != WM_PAINT) return;
+            Ui.Safe(delegate
+            {
+                int top = Columns.Count > 0 ? HeaderHeight() : 0;
+                if (VirtualListSize > 0) top = GetItemRect(VirtualListSize - 1).Bottom;
+                if (top >= ClientSize.Height) return;
+                Rectangle rest = new Rectangle(0, Math.Max(0, top), ClientSize.Width, ClientSize.Height - Math.Max(0, top));
+                using (Graphics g = CreateGraphics())
+                {
+                    using (SolidBrush b = new SolidBrush(BackColor)) g.FillRectangle(b, rest);
+                    if (VirtualListSize == 0 && EmptyText.Length > 0)
+                        TextRenderer.DrawText(g, EmptyText, Font, rest, Ui.Muted,
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                }
+            });
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct NativeRect { public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")]
+        static extern bool GetClientRect(IntPtr hwnd, out NativeRect r);
+
+        public int HeaderHeight()
+        {
+            const int LVM_GETHEADER = 0x101F;
+            NativeRect r;
+            if (IsHandleCreated && GetClientRect(SendMessage(Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero), out r) && r.Bottom > 0) return r.Bottom;
+            return Font.Height + Ui.S(9);
+        }
+    }
+
+    // A surface with a rounded border that holds one borderless control.
+    class Card : Panel
+    {
+        public int Radius = 8;
+
+        public Card()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Ui.Safe(delegate
+            {
+                e.Graphics.Clear(Parent == null ? Ui.Back : Parent.BackColor);
+                bool focus = ContainsFocus && Radius < 8;
+                Ui.FillRound(e.Graphics, ClientRectangle, Ui.S(Radius), BackColor, focus ? Ui.Accent : Ui.Border);
+            });
+            base.OnPaint(e);
+        }
+    }
+
     // "View command log": read-only. It never changes the record.
     class CommandLogForm : Form
     {
+        const int WM_SETTINGCHANGE = 0x001A;
+
         readonly string dir;
+        readonly Card searchBox = new Card();
         readonly TextBox search = new TextBox();
-        readonly ComboBox source = new ComboBox();
-        readonly CheckBox problems = new CheckBox();
-        readonly Button refresh = new Button();
-        readonly Button copy = new Button();
-        readonly ListView view = new ListView();
+        readonly Label hint = new Label();
+        readonly FlatButton[] sources = new FlatButton[] { new FlatButton("&Everything", 0, true), new FlatButton("&Muse", 0, true), new FlatButton("&Notebooks", 0, true) };
+        readonly FlatButton problems = new FlatButton("&Problems only", 0xE7BA, true);
+        readonly FlatButton refresh = new FlatButton("&Refresh", 0xE72C, false);
+        readonly FlatButton copy = new FlatButton("&Copy", 0xE8C8, false);
+        readonly Card listCard = new Card();
+        readonly SmoothList view = new SmoothList();
+        readonly Card detailCard = new Card();
+        readonly Label detailTitle = new Label();
         readonly TextBox detail = new TextBox();
         readonly Label note = new Label();
         List<CommandEntry> all = new List<CommandEntry>();
         List<CommandEntry> shown = new List<CommandEntry>();
-        bool loading;
+        int source;
+        bool loading, ready, fitting;
 
         public CommandLogForm(string baseDir)
         {
             dir = baseDir;
             Text = "MuseBridge - Command log";
-            Font = SystemFonts.MessageBoxFont;
-            ClientSize = new Size(1000, 640);
-            MinimumSize = new Size(640, 420);
+            AutoScaleMode = AutoScaleMode.None;
+            Font = Ui.TextFont(9.75f, false);
+            ClientSize = new Size(Ui.S(1040), Ui.S(680));
+            MinimumSize = new Size(Ui.S(900), Ui.S(500));
             StartPosition = FormStartPosition.CenterScreen;
             KeyPreview = true;
+            DoubleBuffered = true;
 
-            FlowLayoutPanel bar = new FlowLayoutPanel();
-            bar.Dock = DockStyle.Top;
-            bar.AutoSize = true;
-            bar.WrapContents = true;
-            bar.Padding = new Padding(8, 8, 8, 4);
-            Label find = new Label();
-            find.Text = "&Search";
-            find.AutoSize = true;
-            find.Margin = new Padding(0, 6, 4, 0);
-            search.Width = 280;
-            search.TabIndex = 0;
+            searchBox.Radius = 6;
+            search.BorderStyle = BorderStyle.None;
             search.AccessibleName = "Search";
-            source.DropDownStyle = ComboBoxStyle.DropDownList;
-            source.Items.AddRange(new object[] { "Everything", "Muse only", "Notebooks only" });
-            source.SelectedIndex = 0;
-            source.Width = 130;
-            source.Margin = new Padding(12, 3, 0, 0);
-            source.AccessibleName = "Show commands from";
-            problems.Text = "&Problems only";
-            problems.AutoSize = true;
-            problems.Margin = new Padding(12, 5, 0, 0);
-            refresh.Text = "&Refresh";
-            refresh.AutoSize = true;
-            refresh.Margin = new Padding(12, 1, 0, 0);
-            copy.Text = "&Copy command";
-            copy.AutoSize = true;
-            copy.Margin = new Padding(6, 1, 0, 0);
-            copy.Enabled = false;
-            bar.Controls.AddRange(new Control[] { find, search, source, problems, refresh, copy });
+            hint.Text = "Search commands";
+            hint.AutoSize = false;
+            hint.TextAlign = ContentAlignment.MiddleLeft;
+            hint.Cursor = Cursors.IBeam;
+            hint.Click += delegate { search.Focus(); };
+            searchBox.Controls.Add(hint);
+            searchBox.Controls.Add(search);
+            searchBox.Paint += delegate(object s, PaintEventArgs e)
+            {
+                Ui.Safe(delegate { Ui.Glyph(e.Graphics, 0xE721, new Rectangle(Ui.S(9), (searchBox.Height - Ui.S(18)) / 2, Ui.S(18), Ui.S(18)), 9.5f, Ui.Muted); });
+            };
+            search.GotFocus += delegate { searchBox.Invalidate(); };
+            search.LostFocus += delegate { searchBox.Invalidate(); };
 
-            view.Dock = DockStyle.Fill;
             view.View = View.Details;
+            view.BorderStyle = BorderStyle.None;
             view.FullRowSelect = true;
             view.HideSelection = false;
             view.MultiSelect = false;
             view.VirtualMode = true;
+            view.OwnerDraw = true;
+            view.HeaderStyle = ColumnHeaderStyle.Nonclickable;
             view.AccessibleName = "Commands";
-            view.Columns.Add("Time", 140);
-            view.Columns.Add("From", 80);
-            view.Columns.Add("Type", 80);
-            view.Columns.Add("Result", 170);
-            view.Columns.Add("Took", 80);
-            view.Columns.Add("Command", 420);
+            view.SmallImageList = new ImageList();   // its height sets the height of a row
+            view.SmallImageList.ImageSize = new Size(1, Ui.S(30));
+            view.Columns.Add("Time", Ui.S(160));
+            view.Columns.Add("From", Ui.S(86));
+            view.Columns.Add("Type", Ui.S(92));
+            view.Columns.Add("Result", Ui.S(206));
+            view.Columns.Add("Took", Ui.S(92));
+            view.Columns.Add("Command", Ui.S(380));
             view.RetrieveVirtualItem += delegate(object s, RetrieveVirtualItemEventArgs e) { e.Item = Row(shown[e.ItemIndex]); };
+            view.DrawColumnHeader += DrawHeader;
+            view.ColumnWidthChanging += delegate(object s, ColumnWidthChangingEventArgs e)
+            {
+                if (fitting) return;   // the columns are fitted to the window
+                e.Cancel = true;
+                e.NewWidth = view.Columns[e.ColumnIndex].Width;
+            };
+            view.DrawItem += delegate { };
+            view.DrawSubItem += DrawCell;
             view.SelectedIndexChanged += delegate { ShowDetail(); };
-            view.Resize += delegate { FitLastColumn(); };
+            listCard.Controls.Add(view);
 
-            detail.Dock = DockStyle.Fill;
             detail.Multiline = true;
             detail.ReadOnly = true;
-            detail.ScrollBars = ScrollBars.Both;
-            detail.WordWrap = false;
-            detail.BackColor = SystemColors.Window;
-            detail.Font = new Font("Consolas", 10f);
+            detail.BorderStyle = BorderStyle.None;
+            detail.WordWrap = true;
+            detail.Font = Ui.CodeFont(10f);
             detail.MaxLength = 0;
             detail.AccessibleName = "Full command";
+            detailTitle.AutoSize = false;
+            detailTitle.TextAlign = ContentAlignment.MiddleLeft;
+            detailTitle.AutoEllipsis = true;
+            detailTitle.UseMnemonic = false;
+            detailCard.Controls.Add(detailTitle);
+            detailCard.Controls.Add(copy);
+            detailCard.Controls.Add(detail);
 
-            SplitContainer split = new SplitContainer();
-            split.Dock = DockStyle.Fill;
-            split.Orientation = Orientation.Horizontal;
-            split.Panel1.Controls.Add(view);
-            split.Panel2.Controls.Add(detail);
-
-            note.Dock = DockStyle.Bottom;
             note.AutoSize = false;
-            note.Height = 26;
             note.TextAlign = ContentAlignment.MiddleLeft;
-            note.Padding = new Padding(8, 0, 8, 0);
             note.AutoEllipsis = true;
+            note.UseMnemonic = false;
 
-            Controls.Add(split);
-            Controls.Add(bar);
+            Controls.Add(searchBox);
+            foreach (FlatButton b in sources) Controls.Add(b);
+            Controls.Add(problems);
+            Controls.Add(refresh);
+            Controls.Add(listCard);
+            Controls.Add(detailCard);
             Controls.Add(note);
-            Load += delegate { split.SplitterDistance = Math.Max(100, split.Height * 6 / 10); FitLastColumn(); Reload(); };
+            int tab = 0;
+            foreach (Control c in Controls) c.TabIndex = tab++;
 
-            search.TextChanged += delegate { ApplyFilter(); };
-            source.SelectedIndexChanged += delegate { ApplyFilter(); };
+            sources[0].Checked = true;
+            for (int i = 0; i < sources.Length; i++)
+            {
+                int index = i;
+                sources[i].AutoCheck = false;
+                sources[i].AccessibleRole = AccessibleRole.RadioButton;
+                sources[i].Click += delegate
+                {
+                    source = index;
+                    for (int j = 0; j < sources.Length; j++) sources[j].Checked = j == index;
+                    ApplyFilter();
+                };
+            }
+            search.TextChanged += delegate { hint.Visible = search.TextLength == 0; ApplyFilter(); };
             problems.CheckedChanged += delegate { ApplyFilter(); };
             refresh.Click += delegate { Reload(); };
             copy.Click += delegate
@@ -2300,14 +2747,151 @@ namespace MuseBridgeTray
             {
                 if (e.KeyCode == Keys.F5) { Reload(); e.Handled = true; }
                 else if (e.KeyCode == Keys.Escape) { Close(); e.Handled = true; }
+                else if (e.Control && e.KeyCode == Keys.F) { search.Focus(); search.SelectAll(); e.Handled = true; e.SuppressKeyPress = true; }
             };
+            Load += delegate { ready = true; ApplyTheme(); Arrange(); Reload(); };
+            Resize += delegate { Arrange(); };
+        }
+
+        // Windows sends this to every window when light/dark is switched.
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == WM_SETTINGCHANGE && ready && m.LParam != IntPtr.Zero)
+            {
+                string what = null;
+                try { what = Marshal.PtrToStringUni(m.LParam); } catch { }
+                if (what == "ImmersiveColorSet") Ui.Safe(delegate { Ui.Load(null); ApplyTheme(); });
+            }
+        }
+
+        public void ApplyTheme()
+        {
+            BackColor = Ui.Back;
+            ForeColor = Ui.Text;
+            foreach (Control c in new Control[] { searchBox, search, listCard, view, detailCard, detail, detailTitle }) { c.BackColor = Ui.Surface; c.ForeColor = Ui.Text; }
+            hint.BackColor = Ui.Surface;
+            hint.ForeColor = Ui.Muted;
+            detailTitle.ForeColor = Ui.Muted;
+            note.BackColor = Ui.Back;
+            note.ForeColor = Ui.Muted;
+            if (IsHandleCreated) Ui.DressWindow(Handle);
+            if (view.IsHandleCreated) Ui.DressScrollBars(view.Handle);
+            if (detail.IsHandleCreated) Ui.DressScrollBars(detail.Handle);
+            Invalidate(true);
+        }
+
+        void Arrange()
+        {
+            if (!ready || WindowState == FormWindowState.Minimized) return;
+            int pad = Ui.S(16), gap = Ui.S(8), h = Ui.S(32), y = pad;
+            foreach (FlatButton b in sources) b.Fit();
+            problems.Fit();
+            refresh.Fit();
+            copy.Fit();
+
+            int x = ClientSize.Width - pad - refresh.Width;
+            refresh.Location = new Point(x, y);
+            x -= gap + problems.Width;
+            problems.Location = new Point(x, y);
+            x -= gap * 2;
+            for (int i = sources.Length - 1; i >= 0; i--)
+            {
+                x -= sources[i].Width;
+                sources[i].Location = new Point(x, y);
+                x -= Ui.S(4);
+            }
+            searchBox.SetBounds(pad, y, Math.Min(Ui.S(420), x - gap - pad), h);
+            search.SetBounds(Ui.S(32), (h - search.Height) / 2, searchBox.Width - Ui.S(42), search.Height);
+            hint.SetBounds(Ui.S(30), Ui.S(2), searchBox.Width - Ui.S(40), h - Ui.S(4));
+
+            y += h + Ui.S(12);
+            int bottom = ClientSize.Height - Ui.S(36);
+            note.SetBounds(pad, bottom, ClientSize.Width - pad * 2, Ui.S(30));
+            int room = bottom - y - Ui.S(12);
+            int listHeight = room * 62 / 100;
+            listCard.SetBounds(pad, y, ClientSize.Width - pad * 2, listHeight);
+            view.SetBounds(Ui.S(6), Ui.S(6), listCard.Width - Ui.S(12), listCard.Height - Ui.S(12));
+            detailCard.SetBounds(pad, y + listHeight + Ui.S(12), ClientSize.Width - pad * 2, room - listHeight);
+            copy.Location = new Point(detailCard.Width - copy.Width - Ui.S(10), Ui.S(8));
+            detailTitle.SetBounds(Ui.S(14), Ui.S(8), copy.Left - Ui.S(24), copy.Height);
+            detail.SetBounds(Ui.S(16), Ui.S(46), detailCard.Width - Ui.S(24), detailCard.Height - Ui.S(54));
+            FitLastColumn();
+            FitDetailBar();
         }
 
         void FitLastColumn()
         {
             int used = 0;
             for (int i = 0; i < view.Columns.Count - 1; i++) used += view.Columns[i].Width;
-            view.Columns[view.Columns.Count - 1].Width = Math.Max(200, view.ClientSize.Width - used);
+            bool bar = shown.Count * Ui.S(31) + view.HeaderHeight() > view.Height;
+            fitting = true;
+            view.Columns[view.Columns.Count - 1].Width = Math.Max(Ui.S(120), view.Width - used - (bar ? SystemInformation.VerticalScrollBarWidth : 0));
+            fitting = false;
+        }
+
+        // Show the scroll bar only when the command does not fit.
+        void FitDetailBar()
+        {
+            Size need = TextRenderer.MeasureText(detail.Text + " ", detail.Font,
+                new Size(Math.Max(1, detail.Width - SystemInformation.VerticalScrollBarWidth), int.MaxValue),
+                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+            ScrollBars bars = need.Height > detail.Height ? ScrollBars.Vertical : ScrollBars.None;
+            if (detail.ScrollBars == bars) return;
+            detail.ScrollBars = bars;   // makes a new native control
+            Ui.DressScrollBars(detail.Handle);
+        }
+
+        void DrawHeader(object sender, DrawListViewColumnHeaderEventArgs e)
+        {
+            Ui.Safe(delegate
+            {
+                Rectangle r = e.Bounds;
+                // The last header also covers the space above the scroll bar.
+                if (e.ColumnIndex == view.Columns.Count - 1) r.Width = view.Width - r.X;
+                using (SolidBrush b = new SolidBrush(Ui.Surface)) e.Graphics.FillRectangle(b, r);
+                using (Pen p = new Pen(Ui.Border)) e.Graphics.DrawLine(p, r.X, r.Bottom - 1, r.Right, r.Bottom - 1);
+                TextRenderer.DrawText(e.Graphics, e.Header.Text, Font, new Rectangle(r.X + Ui.S(8), r.Y, r.Width - Ui.S(8), r.Height), Ui.Muted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            });
+        }
+
+        void DrawCell(object sender, DrawListViewSubItemEventArgs e)
+        {
+            Ui.Safe(delegate
+            {
+                CommandEntry c = shown[e.ItemIndex];
+                bool selected = view.SelectedIndices.Contains(e.ItemIndex);
+                Rectangle r = e.Bounds;
+                using (SolidBrush b = new SolidBrush(selected ? Ui.Selected : Ui.Surface)) e.Graphics.FillRectangle(b, r);
+                if (selected && e.ColumnIndex == 0)
+                    Ui.FillRound(e.Graphics, new Rectangle(r.X, r.Y + Ui.S(6), Ui.S(3), r.Height - Ui.S(12)), Ui.S(1), Ui.Accent, Color.Empty);
+
+                Rectangle t = new Rectangle(r.X + Ui.S(8), r.Y, r.Width - Ui.S(12), r.Height);
+                TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+                Color text = SystemInformation.HighContrast && selected ? SystemColors.HighlightText : Ui.Text;
+                if (e.ColumnIndex == 3)
+                {
+                    Color back, front;
+                    ResultColors(c, out back, out front);
+                    int w = Math.Min(t.Width, TextRenderer.MeasureText(e.Graphics, c.Result, Font, Size.Empty, TextFormatFlags.NoPrefix).Width + Ui.S(12));
+                    Rectangle pill = new Rectangle(t.X, r.Y + (r.Height - Ui.S(22)) / 2, w, Ui.S(22));
+                    Ui.FillRound(e.Graphics, pill, Ui.S(11), back, Color.Empty);
+                    TextRenderer.DrawText(e.Graphics, c.Result, Font, pill, front, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    return;
+                }
+                if (e.ColumnIndex == 5) TextRenderer.DrawText(e.Graphics, e.SubItem.Text, detail.Font, t, text, flags);
+                else TextRenderer.DrawText(e.Graphics, e.SubItem.Text, Font, t, e.ColumnIndex == 1 || text != Ui.Text ? text : Ui.Muted, flags);
+            });
+        }
+
+        static void ResultColors(CommandEntry c, out Color back, out Color front)
+        {
+            if (SystemInformation.HighContrast) { back = SystemColors.Window; front = SystemColors.WindowText; return; }
+            if (IsProblem(c)) { back = Color.FromArgb(Ui.Dark ? 0x4A : 0xFC, Ui.Dark ? 0x26 : 0xE3, Ui.Dark ? 0x26 : 0xE0); front = Ui.Dark ? Color.FromArgb(0xFF, 0xAC, 0xA4) : Color.FromArgb(0x9F, 0x22, 0x17); }
+            else if (c.Ended) { back = Color.FromArgb(Ui.Dark ? 0x1F : 0xDD, Ui.Dark ? 0x3D : 0xF4, Ui.Dark ? 0x2B : 0xE4); front = Ui.Dark ? Color.FromArgb(0x86, 0xDF, 0xA6) : Color.FromArgb(0x12, 0x65, 0x31); }
+            else if (c.StillRunning) { back = Color.FromArgb(Ui.Dark ? 0x22 : 0xDF, Ui.Dark ? 0x38 : 0xEB, Ui.Dark ? 0x5E : 0xFF); front = Ui.Dark ? Color.FromArgb(0xA3, 0xC7, 0xFF) : Color.FromArgb(0x1A, 0x4B, 0xAE); }
+            else { back = Ui.Hover; front = Ui.Muted; }
         }
 
         static ListViewItem Row(CommandEntry c)
@@ -2318,7 +2902,6 @@ namespace MuseBridgeTray
             item.SubItems.Add(c.Result);
             item.SubItems.Add(c.Took);
             item.SubItems.Add(c.FirstLine);
-            if (IsProblem(c)) item.ForeColor = Color.Firebrick;
             return item;
         }
 
@@ -2372,8 +2955,8 @@ namespace MuseBridgeTray
             List<CommandEntry> next = new List<CommandEntry>();
             foreach (CommandEntry c in all)
             {
-                if (source.SelectedIndex == 1 && c.Source != "Muse") continue;
-                if (source.SelectedIndex == 2 && c.Source == "Muse") continue;
+                if (source == 1 && c.Source != "Muse") continue;
+                if (source == 2 && c.Source == "Muse") continue;
                 if (problems.Checked && !IsProblem(c)) continue;
                 bool match = true;
                 foreach (string w in words)
@@ -2387,6 +2970,10 @@ namespace MuseBridgeTray
             view.VirtualListSize = 0;
             shown = next;
             view.VirtualListSize = shown.Count;
+            view.EmptyText = all.Count > 0
+                ? "Nothing matches. Clear the search or the filters."
+                : "No commands recorded yet.\nIf Muse has already worked on this PC, ask Muse to update MuseForWindows and turn on the command log.";
+            FitLastColumn();
             int at = -1;
             if (keep != null) at = shown.FindIndex(delegate(CommandEntry c) { return c.Id == keep.Id; });
             if (at < 0 && shown.Count > 0) at = 0;
@@ -2394,7 +2981,7 @@ namespace MuseBridgeTray
             view.Invalidate();
             ShowDetail();
             note.Text = all.Count == 0
-                ? "No commands recorded yet. If Muse has already worked on this PC, ask Muse to run update-all to turn this on."
+                ? "Output is not recorded. Passwords are hidden when recognised."
                 : shown.Count + " of " + all.Count + " commands. Output is not recorded. Passwords are hidden when recognised.";
         }
 
@@ -2404,13 +2991,17 @@ namespace MuseBridgeTray
             copy.Enabled = c != null && c.Code.Length > 0;
             if (c == null)
             {
-                detail.Text = all.Count > 0 && shown.Count == 0 ? "Nothing matches. Clear the search or the filters." : "";
+                detailTitle.Text = "";
+                detail.Text = "";
+                FitDetailBar();
                 return;
             }
             string text = c.Code.Replace("\r\n", "\n").Replace("\n", "\r\n").Replace("\0", "");
             if (c.Cut) text += "\r\n\r\n[The rest of this command was too long to record.]";
-            if (c.Silent) text = "[Sent as a background request.]\r\n\r\n" + text;
+            detailTitle.Text = c.StartUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") + "   " + c.Source + "   " + c.Result +
+                (c.Took.Length > 0 ? "   " + c.Took : "") + (c.Silent ? "   (background request)" : "");
             detail.Text = text;
+            FitDetailBar();
             detail.Select(0, 0);
         }
     }
@@ -2421,7 +3012,7 @@ namespace MuseBridgeTray
 
         NotifyIcon tray;
         Control uiMarshaler;
-        ToolStripMenuItem statusItem;
+        TrayMenuItem statusItem;
         System.Windows.Forms.Timer timer;
         volatile Process jupyterProc;
         volatile bool desiredRunning = true;
@@ -2453,10 +3044,14 @@ namespace MuseBridgeTray
         string lastState = "";
         string lastText = "";
 
-        static readonly Icon iconGreen = MakeIcon(Color.FromArgb(46, 204, 113));
-        static readonly Icon iconGold = MakeIcon(Color.Gold);
-        static readonly Icon iconRed = MakeIcon(Color.FromArgb(231, 76, 60));
-        static readonly Icon iconGray = MakeIcon(Color.Gray);
+        static readonly Color colorGreen = Color.FromArgb(46, 204, 113);
+        static readonly Color colorGold = Color.FromArgb(245, 196, 0);
+        static readonly Color colorRed = Color.FromArgb(231, 76, 60);
+        static readonly Color colorGray = Color.FromArgb(140, 144, 152);
+        static readonly Icon iconGreen = MakeIcon(colorGreen);
+        static readonly Icon iconGold = MakeIcon(colorGold);
+        static readonly Icon iconRed = MakeIcon(colorRed);
+        static readonly Icon iconGray = MakeIcon(colorGray);
 
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool DestroyIcon(IntPtr hIcon);
@@ -2470,7 +3065,8 @@ namespace MuseBridgeTray
                     g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                     using (SolidBrush b = new SolidBrush(c))
                         g.FillEllipse(b, 3, 3, 26, 26);
-                    using (Pen p = new Pen(Color.FromArgb(60, 60, 60), 2))
+                    // A thin darker edge keeps it visible on a light taskbar.
+                    using (Pen p = new Pen(ControlPaint.Dark(c, 0.05f), 1.5f))
                         g.DrawEllipse(p, 3, 3, 26, 26);
                 }
                 IntPtr h = bmp.GetHicon();
@@ -2482,10 +3078,19 @@ namespace MuseBridgeTray
 
         static Icon IconFor(string state)
         {
-            if (state == "running") return iconGreen;
-            if (state == "crashed" || state == "conflict" || state == "attention" || state == "bindfailed" || state == "sandboxelevated") return iconRed;
-            if (state == "stopped") return iconGray;
+            Color c = ColorFor(state);
+            if (c == colorGreen) return iconGreen;
+            if (c == colorRed) return iconRed;
+            if (c == colorGray) return iconGray;
             return iconGold;
+        }
+
+        static Color ColorFor(string state)
+        {
+            if (state == "running") return colorGreen;
+            if (state == "crashed" || state == "conflict" || state == "attention" || state == "bindfailed" || state == "sandboxelevated") return colorRed;
+            if (state == "stopped") return colorGray;
+            return colorGold;
         }
 
         public TrayApp()
@@ -2513,20 +3118,23 @@ namespace MuseBridgeTray
             tray.DoubleClick += delegate { OpenBrowser(); };
 
             ContextMenuStrip menu = new ContextMenuStrip();
-            statusItem = new ToolStripMenuItem(sandboxElevationBlocked
-                ? "Status: ERROR - sandbox mode running elevated; Jupyter blocked"
-                : "Status: Starting");
+            statusItem = TrayMenu.Add(menu, sandboxElevationBlocked
+                ? "Error: sandbox mode is running as administrator"
+                : "Starting", 0, null);
             statusItem.Enabled = false;
-            menu.Items.Add(statusItem);
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Restart Jupyter", null, delegate { RestartJupyter(); });
-            menu.Items.Add("Open JupyterLab", null, delegate { OpenBrowser(); });
-            menu.Items.Add("View command log", null, delegate { ShowCommandLog(); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Restart Tailscale service", null, delegate { RestartTailscaleService(); });
-            menu.Items.Add("Open admin console", null, delegate { OpenAdminConsole(); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Exit (stop Jupyter & Tailscale)", null, delegate { ExitApp(); });
+            statusItem.Dot = sandboxElevationBlocked ? colorRed : colorGold;
+            TrayMenu.Separator(menu);
+            TrayMenu.Add(menu, "Restart Jupyter", 0xE72C, RestartJupyter);
+            TrayMenu.Add(menu, "Open JupyterLab", 0xE8A7, OpenBrowser);
+            TrayMenu.Add(menu, "View command log", 0xE756, ShowCommandLog);
+            TrayMenu.Separator(menu);
+            TrayMenu.Add(menu, "Restart Tailscale service", 0xE895, RestartTailscaleService);
+            TrayMenu.Add(menu, "Open admin console", 0xE774, OpenAdminConsole);
+            TrayMenu.Separator(menu);
+            // Two ampersands: one alone marks a shortcut letter and is not shown.
+            TrayMenu.Add(menu, "Exit (stop Jupyter && Tailscale)", 0xE7E8, ExitApp);
+            TrayMenu.Dress(menu);
+            menu.Opening += delegate { Ui.Safe(delegate { Ui.Load(null); TrayMenu.Dress(menu); }); };
             tray.ContextMenuStrip = menu;
 
             uiMarshaler = new Control();
@@ -2613,6 +3221,7 @@ namespace MuseBridgeTray
             if (state != lastState)
             {
                 tray.Icon = IconFor(state);
+                statusItem.Dot = ColorFor(state);
                 Core.Log(LogFile, "State -> " + state + " (" + text + ")");
                 if (balloon)
                 {
@@ -2624,7 +3233,7 @@ namespace MuseBridgeTray
             if (text != lastText)
             {
                 tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
-                statusItem.Text = "Status: " + text;
+                statusItem.Text = text;
             }
             lastState = state;
             lastText = text;
@@ -2997,6 +3606,7 @@ namespace MuseBridgeTray
             {
                 if (commandLog == null || commandLog.IsDisposed)
                 {
+                    Ui.Load(null);
                     commandLog = new CommandLogForm(Path.Combine(Core.BaseDir, CommandLog.FolderName));
                     commandLog.Icon = iconGreen;
                     commandLog.Show();
