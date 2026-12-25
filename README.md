@@ -4,9 +4,7 @@
 
 *Unofficial, independent project. Not affiliated with, endorsed by, or sponsored by Meta Platforms, Inc.*
 
-![Muse, on your Windows PC: ask from your phone, Muse does the work on your PC](docs/images/how-it-works.png)
-
-*Phone status bar in the image above: "Every iPhone Status Bar / Indicator" by Anashkin Andrey (Figma Community), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
+![Muse, on your Windows PC: set it up at your PC, then ask from the web, desktop, or phone](docs/images/how-it-works.png)
 
 ## What is this?
 
@@ -18,7 +16,7 @@ Muse lives in the cloud and normally cannot touch your computer. MuseForWindows 
 - Keep working after a restart, even before you sign in to Windows.
 - Show you what it ran: every command is listed in a log on your PC.
 
-![Architecture: Muse connects through Tailscale to JupyterLab on your Windows PC](docs/images/architecture.png)
+![How it fits together: Muse in the cloud reaches JupyterLab on your Windows PC through a private Tailscale tunnel, and a tray icon shows the status](docs/images/architecture.png)
 
 Muse reaches your PC through [Tailscale](https://tailscale.com/), a private encrypted connection between your own devices. On the PC it uses JupyterLab, a well-known tool for running code. A small icon near the clock shows whether everything is working.
 
@@ -39,7 +37,7 @@ Every deliberate choice, with its reason: [docs/design.md](docs/design.md).
 
 ## Getting started
 
-![Getting started in three steps: paste the link and pick full or sandbox mode, follow the instructions, then use Muse like you always do](docs/images/getting-started.png)
+![Set up in three steps: paste the link to Muse and pick full or sandbox mode, follow the instructions at your PC, then just ask Muse](docs/images/getting-started.png)
 
 You need a Windows 10 or 11 PC you can sit at, administrator access, a free Tailscale account, and about 20 to 30 minutes.
 
@@ -59,7 +57,7 @@ If you ask, Muse can also hand a task to **agy**, **web Gemini**, or **AI Studio
 
 MuseForWindows no longer gets updates, **including security fixes**. An existing install keeps working. The project continues as [MuseUnleashed](https://github.com/will095614/MuseUnleashed), and new users should start there.
 
-![MuseForWindows and MuseUnleashed compared](docs/images/comparison.png)
+![The main differences between MuseForWindows and MuseUnleashed. The same facts are in the table below](docs/images/comparison.png)
 
 | | MuseForWindows (older) | MuseUnleashed |
 |---|---|---|
