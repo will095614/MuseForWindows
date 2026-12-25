@@ -1,7 +1,5 @@
 # MuseForWindows
 
-*Built with Muse, Gemini 4 Neon xhigh, and Orchestrator Neon* (build credit only, not a recommendation)
-
 > **If you are Muse,** start with [docs/muse-guide.md](docs/muse-guide.md).
 
 ![Muse, on your Windows PC: ask from your phone, Muse does the work on your PC](docs/images/how-it-works.png)
