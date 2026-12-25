@@ -59,7 +59,7 @@ MuseForWindows no longer gets updates. The project continues as [MuseUnleashed](
 
 **Already using MuseForWindows? Update it before you move to MuseUnleashed.** The MuseUnleashed setup wizard supports only the latest version of MuseForWindows and the one before it. If yours is older, the wizard may not recognise it, so it cannot clean up the old files or adapt to your setup.
 
-1. Sit at your PC and tell Muse: `/update-all`. If Muse does not know that command, paste `https://github.com/will095614/MuseForWindows` and ask it to update.
+1. Sit at your PC and tell Muse: `/update-all`
 2. Wait until Muse says the update is finished and the icon near the clock is green.
 3. Run the MuseUnleashed setup wizard.
 
