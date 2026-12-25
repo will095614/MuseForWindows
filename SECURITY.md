@@ -1,8 +1,14 @@
 # Security Policy
 
-> **Covers:** what must never be committed, how to report a problem, and what to do if a password leaks.
+> **Covers:** whether this project still gets fixes, how to report a problem, what to do if a password leaks, and what must never be committed.
 > **Does not cover:** deliberate design choices ([docs/design.md](docs/design.md)).
 > **Read when:** committing changes, or reporting a security problem.
+
+## This project no longer gets updates
+
+This is the final version of MuseForWindows, and the repository is being archived (read-only). An install you already have can keep running, but **no security fixes will be published here**, even for problems found later. Jupyter, Python, and Tailscale are separate programs, so keep updating those yourself.
+
+For a version that is still maintained, use [MuseUnleashed](https://github.com/will095614/MuseUnleashed).
 
 ## What must never be committed to the repo
 
@@ -27,19 +33,17 @@ Keep only placeholders in the repo: `<tailscale-ip>`, `<github-username>`, and `
 
 ## Reporting a security vulnerability
 
-If you discover a security issue in this project (for example, a password, token, or API key accidentally committed to the repo, or another vulnerability), please do not open a public issue.
+Reports are still welcome, for example about a password, token, or API key that was committed by accident. Do not expect a fix in this repository.
 
-**Use GitHub Private vulnerability reporting:** Go to the repository page → `Security` tab → `Report a vulnerability`, and fill out the form describing the issue and its location. Only the maintainer can see this report; it is not made public.
+**Send an email to will095614@gmail.com.** Say what the problem is and where it is: the commit, file, and line. GitHub's private form (`Security` tab, then `Report a vulnerability`) also works if it is shown, but it may not be available once the repository is archived.
 
-If private vulnerability reporting is unavailable (for example, if you do not have a GitHub account), contact the repo maintainer directly (via email at will095614@gmail.com, or via GitHub user will095614) and describe the issue and its location.
+- Never put the secret itself in the report, or in a public issue, discussion, or social media post.
+- If the secret is yours, revoke or change it first. Do not touch anyone else's.
+- If the problem is also in MuseUnleashed, say so, because it can be fixed there.
 
-When reporting:
+## If your Jupyter password may have leaked
 
-1. Never post the secret itself in a public issue, discussion, or on social media.
-2. If you accidentally push a secret, notify the maintainer immediately and follow instructions to revoke and rotate the affected password, token, or key (only revoke your own; do not touch anyone else's).
-
-The maintainer will acknowledge and address reports promptly.
-
-## Scope and leaked Jupyter password
-
-Only the latest `master` is supported. When reporting, include the commit, file, and line, but never the secret itself. If a Jupyter password may have leaked: change it (install Step 4), restart Tray/Jupyter so old sessions die, replace both password-file copies, and check who could reach the tailnet device.
+1. Change it (install [Step 4](docs/install-steps.md#step-4-set-the-jupyter-login-password)).
+2. Restart Jupyter from the Tray icon, so old sessions end.
+3. Pair Muse again, so both copies of the password file are replaced.
+4. Check which people and devices on your Tailscale network could reach this PC.
