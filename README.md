@@ -59,6 +59,8 @@ If you ask, Muse can also hand a task to **agy**, **web Gemini**, or **AI Studio
 
 MuseForWindows no longer gets updates, **including security fixes**. An existing install keeps working. The project continues as [MuseUnleashed](https://github.com/will095614/MuseUnleashed), and new users should start there.
 
+![MuseForWindows and MuseUnleashed compared](docs/images/comparison.png)
+
 | | MuseForWindows (older) | MuseUnleashed |
 |---|---|---|
 | **Status** | No longer updated, no security fixes | Maintained |
