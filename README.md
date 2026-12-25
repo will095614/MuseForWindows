@@ -53,9 +53,9 @@ Prefer to follow it with pictures and explanations? Open [the tutorial](MuseBrid
 
 If you ask, Muse can also hand a task to **agy**, **web Gemini**, or **AI Studio**. You do not need any of them. They are all Google services because the author uses Google's plans; other providers are not supported yet and may be added over time. Muse never uses them unless you ask, and never spends money on its own.
 
-## Would you rather have an installer?
+## This is the final version
 
-This project has none: you see and run every step yourself. [MuseUnleashed](https://github.com/will095614/MuseUnleashed) is the newer sister project with a setup wizard and a companion app. New users who want the easy way should start there. [Compare the two](COMPARISON.md).
+MuseForWindows no longer gets updates. The project continues as [MuseUnleashed](https://github.com/will095614/MuseUnleashed).
 
 ## If something goes wrong
 
