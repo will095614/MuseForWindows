@@ -2,6 +2,8 @@
 
 > **If you are Muse,** start with [docs/muse-guide.md](docs/muse-guide.md).
 
+*Unofficial, independent project. Not affiliated with, endorsed by, or sponsored by Meta Platforms, Inc.*
+
 ![Muse, on your Windows PC: ask from your phone, Muse does the work on your PC](docs/images/how-it-works.png)
 
 *Phone status bar in the image above: "Every iPhone Status Bar / Indicator" by Anashkin Andrey (Figma Community), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
@@ -55,7 +57,24 @@ If you ask, Muse can also hand a task to **agy**, **web Gemini**, or **AI Studio
 
 ## This is the final version
 
-MuseForWindows no longer gets updates. The project continues as [MuseUnleashed](https://github.com/will095614/MuseUnleashed).
+MuseForWindows no longer gets updates, **including security fixes**. An existing install keeps working. The project continues as [MuseUnleashed](https://github.com/will095614/MuseUnleashed), and new users should start there.
+
+| | MuseForWindows (older) | MuseUnleashed |
+|---|---|---|
+| **Status** | Final version, no security fixes | Maintained |
+| **Download** | Source code only | Unsigned `.exe` with checksums, or source |
+| **Setup** | 10 manual steps guided by Muse | Setup wizard that can resume |
+| **Pairing** | Upload a file containing your password | Match a 6-character code and approve on the PC |
+| **Password** | You choose it | 36 random characters |
+| **On your PC** | Tray menu and command log | Tray menu and 6-tab Companion App |
+| **App languages** | English | English, Traditional and Simplified Chinese |
+| **Command log** | Yes, about 10 MB | Yes, about 30 MB, can be cleared in the app |
+| **Repair** | Script or `/fix-bridge` | **Check & Repair** tab |
+| **Updates** | `/update-all`; Muse makes the backup | Run Setup again; automatic backup and rollback |
+| **Access modes** | Full or Sandbox | Full or Standard; the Standard file browser also blocks links that lead outside the workspace |
+| **Google extras** | Only when you ask | Optional pack, offered once |
+
+**The same in both:** Tailscale and JupyterLab, Muse on the web, phone, or desktop, access before you sign in to Windows, a plain-text password file, and the MIT License. In both, the limited mode is not a sealed box: code still runs as your Windows user.
 
 **Already using MuseForWindows? Update it before you move to MuseUnleashed.** The MuseUnleashed setup wizard supports only the latest version of MuseForWindows and the one before it. If yours is older, the wizard may not recognise it, so it cannot clean up the old files or adapt to your setup.
 
