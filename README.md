@@ -55,13 +55,13 @@ Prefer to follow it with pictures and explanations? Open [the tutorial](MuseBrid
 
 If you ask, Muse can also hand a task to **agy**, **web Gemini**, or **AI Studio**. You do not need any of them. They are all Google services because the author uses Google's plans; other providers are not supported yet and may be added over time. Muse never uses them unless you ask, and never spends money on its own.
 
-## This is the final version
+## No longer updated
 
 MuseForWindows no longer gets updates, **including security fixes**. An existing install keeps working. The project continues as [MuseUnleashed](https://github.com/will095614/MuseUnleashed), and new users should start there.
 
 | | MuseForWindows (older) | MuseUnleashed |
 |---|---|---|
-| **Status** | Final version, no security fixes | Maintained |
+| **Status** | No longer updated, no security fixes | Maintained |
 | **Download** | Source code only | Unsigned `.exe` with checksums, or source |
 | **Setup** | 10 manual steps guided by Muse | Setup wizard that can resume |
 | **Pairing** | Upload a file containing your password | Match a 6-character code and approve on the PC |
