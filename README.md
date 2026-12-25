@@ -57,6 +57,12 @@ If you ask, Muse can also hand a task to **agy**, **web Gemini**, or **AI Studio
 
 MuseForWindows no longer gets updates. The project continues as [MuseUnleashed](https://github.com/will095614/MuseUnleashed).
 
+**Already using MuseForWindows? Update it before you move to MuseUnleashed.** The MuseUnleashed setup wizard supports only the latest version of MuseForWindows and the one before it. If yours is older, the wizard may not recognise it, so it cannot clean up the old files or adapt to your setup.
+
+1. Sit at your PC and tell Muse: `/update-all`. If Muse does not know that command, paste `https://github.com/will095614/MuseForWindows` and ask it to update.
+2. Wait until Muse says the update is finished and the icon near the clock is green.
+3. Run the MuseUnleashed setup wizard.
+
 ## If something goes wrong
 
 Tell Muse which step you were on and the exact message. Usually one step failed, and only that step needs repeating. If you cannot see the icon, click the small **^** arrow near the clock. Do not turn off Windows security to get past a warning.
